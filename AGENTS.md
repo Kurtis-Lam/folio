@@ -1,0 +1,40 @@
+# AGENTS.md
+
+Instructions for AI coding agents and LLMs working on **Folio**.
+
+## Release & Versioning Rules (REQUIRED)
+
+Before finishing **any** code or feature change to this repository, you **MUST**:
+
+1. **Bump `VERSION.txt`**:
+   - `VERSION.txt` contains a single Semantic Versioning string (`MAJOR.MINOR.PATCH`, e.g., `1.0.0`).
+   - Bump `PATCH` for bug fixes/small tweaks, `MINOR` for new features, and `MAJOR` for breaking changes.
+   - `build.gradle.kts` reads `VERSION.txt` automatically to populate Android `versionName` and `versionCode`.
+2. **Update `CHANGELOG.md`**:
+   - Add a new `## [X.Y.Z] - YYYY-MM-DD` section at the top of `CHANGELOG.md` matching the exact version in `VERSION.txt`.
+   - Summarize changes under `Added`, `Changed`, `Fixed`, or `Removed`.
+3. **Automated GitHub Release**:
+   - Pushing to `main` triggers `.github/workflows/build.yml`.
+   - The workflow builds the APK (`gradle assembleDebug`) and checks whether tag `v<VERSION>` exists.
+   - If `v<VERSION>` does not exist yet, GitHub Actions automatically creates tag `v<VERSION>` and publishes a GitHub Release with the release notes from `CHANGELOG.md` and the built APK (`folio-v<VERSION>-debug.apk`) attached.
+
+## Project Overview
+
+- **Package / Application ID**: `com.folio`
+- **Tech Stack**: Kotlin 2.0, Jetpack Compose (Material 3), Android Gradle Plugin 8.7.3, minSdk 30, targetSdk 35, JDK 17.
+- **Key Source Files** (`src/main/java/com/folio/`):
+  - `MainActivity.kt` — Navigation shell and Jetpack Compose UI screens (Timeline, Albums, People/AI Search, Map, Create Collage/Movie, Hidden Vault, Trash, Sync Settings, Viewer, Slideshow).
+  - `Media.kt` — `MediaStore` loader for photos, videos, albums, trash, and EXIF GPS metadata.
+  - `Sync.kt` — Synology Drive File Station API client, `EncryptedSharedPreferences` config, and `WorkManager` background sync worker.
+  - `Editor.kt` — Huawei built-in photo/video editor launcher (`com.huawei.photos` / `com.android.gallery3d` / `com.huawei.videoeditor`), system `ACTION_EDIT` fallback, and in-app photo adjustment editor.
+  - `AiFeatures.kt` — On-device ML Kit Image Labeling (AI Search index) and ML Kit Face Detection + clustering (Face Grouping / People).
+  - `CreativeTools.kt` — Collage Maker (multi-layout `Bitmap` export) and Movie Maker (H.264 `.mp4` encoder via `MediaCodec` + `MediaMuxer`).
+  - `HiddenVault.kt` — Encrypted hidden albums/items store with BiometricPrompt + PIN authentication.
+
+## Build & Verification
+
+```bash
+gradle assembleDebug
+```
+
+Keep dependencies lightweight and self-contained (no paid API keys required to build or run).
