@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Back tilted card (warm amber/terracotta accent peeking out) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-10">
+        <path
+            android:fillColor="#E07A5F"
+            android:pathData="M34,34
+                h34
+                a6,6 0 0,1 6,6
+                v30
+                a6,6 0 0,1 -6,6
+                h-34
+                a6,6 0 0,1 -6,-6
+                v-30
+                a6,6 0 0,1 6,-6z" />
+    </group>
+
+    <!-- Soft drop shadow behind front folio card -->
+    <path
+        android:fillColor="#33000000"
+        android:pathData="M36,36
+            h38
+            a6,6 0 0,1 6,6
+            v32
+            a6,6 0 0,1 -6,6
+            h-38
+            a6,6 0 0,1 -6,-6
+            v-32
+            a6,6 0 0,1 6,-6z" />
+
+    <!-- Front photo card (warm ivory polaroid/print frame) -->
+    <path
+        android:fillColor="#FAF7F2"
+        android:pathData="M35,34
+            h38
+            a6,6 0 0,1 6,6
+            v32
+            a6,6 0 0,1 -6,6
+            h-38
+            a6,6 0 0,1 -6,-6
+            v-32
+            a6,6 0 0,1 6,-6z" />
+
+    <!-- Inner sky photo area -->
+    <path
+        android:fillColor="#DDE7F0"
+        android:pathData="M37,39
+            h34
+            a3,3 0 0,1 3,3
+            v20
+            a3,3 0 0,1 -3,3
+            h-34
+            a3,3 0 0,1 -3,-3
+            v-20
+            a3,3 0 0,1 3,-3z" />
+
+    <!-- Sun -->
+    <path
+        android:fillColor="#E89A63"
+        android:pathData="M61.5,47.5 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+
+    <!-- Back mountain ridge -->
+    <path
+        android:fillColor="#5C7D96"
+        android:pathData="M34,62 L45,49 L55,58 L62,52 L74,62 A3,3 0 0,1 71,65 H37 A3,3 0 0,1 34,62 Z" />
+
+    <!-- Front mountain ridge -->
+    <path
+        android:fillColor="#264055"
+        android:pathData="M34,62 L48,51 L60,62 L66,57 L74,62 A3,3 0 0,1 71,65 H37 A3,3 0 0,1 34,62 Z" />
+
+    <!-- Subtle folio bottom bar accent (like a minimal print caption line) -->
+    <path
+        android:fillColor="#D8D2C8"
+        android:pathData="M42,70.2 h14 a1.3,1.3 0 0,1 0,2.6 h-14 a1.3,1.3 0 0,1 0,-2.6 z" />
+</vector>
