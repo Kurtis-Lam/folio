@@ -4,52 +4,31 @@ A clean, modern Android photo and video gallery built with Jetpack Compose and M
 
 ## Features
 
-- **Timeline & Albums** — Browse your photos and videos in a fast, organized layout
-- **Viewer & Slideshow** — View media full-screen or play slideshows
-- **Trash** — Manage deleted items directly from `MediaStore`
-- **Synology Drive Sync** — Automatically back up media to your NAS in the background using WorkManager and the File Station API
-- **Secure Credentials** — Stores sync credentials securely with AndroidX `security-crypto`
-- **Adaptive & Themed Icon** — Includes Android 13+ monochrome launcher icon support
+- **Timeline & Albums** — Browse photos and videos in a fast grid, view full-screen, play slideshows, and manage Trash via `MediaStore`.
+- **Huawei Built-in Editor Integration** — Launches Huawei's native photo/video editor (`com.huawei.photos`, `com.android.gallery3d`, `com.huawei.videoeditor`) directly when installed, with system `ACTION_EDIT` and an in-app photo adjustment editor (rotate, brightness, contrast, saturation, filters) as fallbacks.
+- **AI Search & Face Grouping** — 100% on-device photo labeling (ML Kit Image Labeling) and face clustering into named People groups (ML Kit Face Detection).
+- **Map View** — Plots geotagged photos on an interactive OpenStreetMap (`osmdroid`) using EXIF GPS metadata.
+- **Collage & Movie Maker** — Create multi-layout photo collages (`Pictures/Folio/Collages`) and export H.264 `.mp4` slideshow movies with Crossfade, Ken Burns, or Slide transitions (`Movies/Folio`).
+- **Hidden Albums Vault** — Hide albums or individual items behind Biometric / device credential lock or PIN, stored with AndroidX `security-crypto`.
+- **Synology Drive Sync** — Automatically back up media to your NAS in the background via the File Station API and `WorkManager`.
+- **Adaptive & Themed Icon** — Includes Android 13+ monochrome launcher icon support.
 
 ## Tech Stack
 
 - **Kotlin 2.0** & **Jetpack Compose** (Material 3)
-- **Android Gradle Plugin 8.7.3** (minSdk 30, targetSdk 35)
-- **WorkManager** — Background media sync
-- **OkHttp** — Synology Drive / File Station API client
-- **Coil** (`coil-compose` & `coil-video`) — Image and video loading
-- **AndroidX Security Crypto** — Encrypted credential storage
+- **Android Gradle Plugin 8.7.3** (`minSdk 30`, `targetSdk 35`, JDK 17)
+- **ML Kit** (`image-labeling`, `face-detection`) — On-device AI search & face grouping
+- **osmdroid** — Interactive OpenStreetMap view (no API key required)
+- **MediaCodec & MediaMuxer** — Native H.264 `.mp4` movie rendering
+- **WorkManager**, **OkHttp**, **Coil**, **Biometric**, **Security Crypto**, **ExifInterface**
 
-## Project Structure
-
-```text
-.
-├── .github/workflows/build.yml   # Builds a debug APK on push and uploads folio-apk
-├── build.gradle.kts              # Android app build configuration (com.folio)
-├── settings.gradle.kts           # Gradle project settings (Folio)
-├── gradle.properties             # AndroidX & JVM memory settings
-└── src/
-    └── main/
-        └── res/
-            ├── values/strings.xml
-            ├── mipmap-anydpi-v26/
-            │   ├── ic_launcher.xml
-            │   └── ic_launcher_round.xml
-            └── drawable/
-                ├── ic_launcher_background.xml
-                ├── ic_launcher_foreground.xml
-                └── ic_launcher_monochrome.xml
-```
-
-## Building
-
-Requires **JDK 17** and **Gradle 8.9** (or Android Studio):
+## Building & Releases
 
 ```bash
 gradle assembleDebug
 ```
 
-Debug APKs are also built automatically on every push via GitHub Actions and uploaded as the `folio-apk` artifact.
+App versioning is driven by [`VERSION.txt`](VERSION.txt) and [`CHANGELOG.md`](CHANGELOG.md) (see [`AGENTS.md`](AGENTS.md)). Pushing to `main` builds the debug APK and automatically publishes a `vX.Y.Z` GitHub Release with the APK attached whenever `VERSION.txt` is bumped.
 
 ## License
 
