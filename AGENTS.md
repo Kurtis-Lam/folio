@@ -28,12 +28,13 @@ Before finishing **any** code or feature change to this repository, you **MUST**
 - **Package / Application ID**: `com.folio`
 - **Tech Stack**: Kotlin 2.0, Jetpack Compose (Material 3), Android Gradle Plugin 8.7.3, minSdk 30, targetSdk 35, JDK 17.
 - **Key Source Files** (`src/main/java/com/folio/`):
-  - `MainActivity.kt` — Navigation shell and Jetpack Compose UI screens (Timeline, Map, Create Collage/Movie, Sync Settings, Viewer, Slideshow).
+  - `MainActivity.kt` — Navigation shell, delete/share/edit flows and the Map, Create Collage/Movie and Sync Settings screens.
   - `GalleryUi.kt`, `PhotosUi.kt`, `AlbumsUi.kt`, `HighlightsUi.kt`, `DiscoverUi.kt`, `LibraryUi.kt` — Shared components and the Photos, Albums, Highlights, Discover, Hidden items, Recently deleted, Settings and About screens.
+  - `ViewerUi.kt`, `SelectionUi.kt`, `ShareUi.kt`, `EditorUi.kt` — Photo viewer and slideshow, selection bar and bottom sheets, share sheet, and photo editor.
   - `Places.kt` — Cached reverse geocoding of photo locations.
   - `Media.kt` — `MediaStore` loader for photos, videos, albums, trash, and EXIF GPS metadata.
   - `Sync.kt` — Synology Drive File Station API client, `EncryptedSharedPreferences` config, and `WorkManager` background sync worker.
-  - `Editor.kt` — Huawei built-in photo/video editor launcher (`com.huawei.photos` / `com.android.gallery3d` / `com.huawei.videoeditor`), system `ACTION_EDIT` fallback, and in-app photo adjustment editor.
+  - `Editor.kt` — Huawei built-in photo/video editor launcher (`com.huawei.photos` / `com.android.gallery3d` / `com.huawei.videoeditor`), system `ACTION_EDIT` fallback, and the in-app editor's rendering and export.
   - `AiFeatures.kt` — On-device ML Kit Image Labeling (AI Search index) and ML Kit Face Detection + clustering (Face Grouping / People).
   - `CreativeTools.kt` — Collage Maker (multi-layout `Bitmap` export) and Movie Maker (H.264 `.mp4` encoder via `MediaCodec` + `MediaMuxer`).
   - `HiddenVault.kt` — Encrypted hidden albums/items store with BiometricPrompt + PIN authentication.
