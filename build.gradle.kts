@@ -24,6 +24,18 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
     }
+    val keystorePath = System.getenv("FOLIO_KEYSTORE")
+    if (keystorePath != null) {
+        signingConfigs {
+            getByName("debug") {
+                storeFile = file(keystorePath)
+                storeType = "pkcs12"
+                storePassword = System.getenv("FOLIO_KEYSTORE_PASSWORD")
+                keyAlias = "folio"
+                keyPassword = System.getenv("FOLIO_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
