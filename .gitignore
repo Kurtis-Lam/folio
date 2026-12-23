@@ -3,3 +3,5 @@ build/
 local.properties
 misc.txt
 folio-signing/*
+*.p12
+*.pem
