@@ -140,7 +140,7 @@ internal fun RecentlyDeletedScreen(
                             if (item.id in selected) selected.remove(item.id) else selected.add(item.id)
                             Unit
                         }
-                        MediaThumb(item, imageLoader, item.id in selected, toggle, toggle, daysLeft(item))
+                        MediaThumb(item, imageLoader, item.id in selected, toggle, toggle, daysLeft(item), selecting = chosen.isNotEmpty())
                     }
                 }
                 Text(
