@@ -2,6 +2,7 @@ package com.folio
 
 import android.content.ContentResolver
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
@@ -150,6 +151,20 @@ object MediaRepository {
     fun createDeleteIntentSender(context: Context, uris: List<Uri>): IntentSender? {
         if (uris.isEmpty()) return null
         return MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+    }
+
+    fun createWriteIntentSender(context: Context, uris: List<Uri>): IntentSender? {
+        if (uris.isEmpty()) return null
+        return MediaStore.createWriteRequest(context.contentResolver, uris).intentSender
+    }
+
+    suspend fun moveToAlbum(context: Context, uris: List<Uri>, album: String): Int = withContext(Dispatchers.IO) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/$album/")
+        }
+        uris.count { uri ->
+            runCatching { context.contentResolver.update(uri, values, null, null) > 0 }.getOrDefault(false)
+        }
     }
 
     private fun queryCollection(
