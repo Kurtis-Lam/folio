@@ -179,7 +179,9 @@ class MainActivity : FragmentActivity() {
             )
             MaterialTheme(colorScheme = palette) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    FolioApp(activity = this)
+                    UpdateGate(owner = this) {
+                        FolioApp(activity = this)
+                    }
                 }
             }
         }
