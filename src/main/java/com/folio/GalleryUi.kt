@@ -36,7 +36,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -105,7 +104,11 @@ internal enum class MainTab(val label: String) {
     DISCOVER("Discover")
 }
 
-internal enum class Glyph { BACK, ADD, LAYOUT, LAYOUT_ROWS, MORE, PIN, ALBUMS, DISCOVER, DRAG }
+internal enum class Glyph {
+    BACK, ADD, LAYOUT, LAYOUT_ROWS, MORE, PIN, ALBUMS, DISCOVER, DRAG,
+    CLOSE, SELECT_ALL, CHECK, EXPAND, SHARE, COMPARE, CREATE, TRASH, HEART, HEART_FILLED, EDIT, INFO,
+    SAVE, ROTATE, MIRROR, RETOUCH, CROP, ADJUST, FILTER, DOODLE, MOSAIC
+}
 
 @Composable
 internal fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier) {
@@ -179,6 +182,161 @@ internal fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier)
             Glyph.DRAG -> {
                 stroke(3f, 9f, 21f, 9f)
                 stroke(3f, 15f, 21f, 15f)
+            }
+            Glyph.CLOSE -> {
+                stroke(4f, 4f, 20f, 20f)
+                stroke(20f, 4f, 4f, 20f)
+            }
+            Glyph.SELECT_ALL -> {
+                box(2.5f, 6f, 15.5f, 15.5f)
+                stroke(7f, 2.5f, 18.5f, 2.5f)
+                stroke(21.5f, 5.5f, 21.5f, 17f)
+                stroke(6.5f, 13.5f, 9.5f, 16.5f)
+                stroke(9.5f, 16.5f, 14.5f, 11.5f)
+            }
+            Glyph.CHECK -> {
+                stroke(5f, 12.5f, 10f, 17f)
+                stroke(10f, 17f, 19f, 7.5f)
+            }
+            Glyph.EXPAND -> {
+                stroke(3f, 10f, 3f, 3f)
+                stroke(3f, 3f, 10f, 3f)
+                stroke(14f, 21f, 21f, 21f)
+                stroke(21f, 21f, 21f, 14f)
+            }
+            Glyph.SHARE -> {
+                drawCircle(tint, 2.6f * u, point(14f, 4.5f), style = Stroke(line))
+                drawCircle(tint, 2.6f * u, point(4.5f, 19f), style = Stroke(line))
+                drawCircle(tint, 2.6f * u, point(20f, 19f), style = Stroke(line))
+                stroke(12.6f, 6.8f, 6f, 16.8f)
+                stroke(7.2f, 19f, 17.3f, 19f)
+            }
+            Glyph.COMPARE -> {
+                box(2.5f, 2.5f, 13f, 13f)
+                box(8.5f, 8.5f, 13f, 13f)
+            }
+            Glyph.CREATE -> {
+                drawArc(tint, 130f, 280f, false, point(6.5f, 4f), Size(11f * u, 11f * u), style = Stroke(line, cap = StrokeCap.Round))
+                stroke(8.5f, 13.8f, 9.5f, 17f)
+                stroke(15.5f, 13.8f, 14.5f, 17f)
+                stroke(9.5f, 17f, 14.5f, 17f)
+                stroke(9.5f, 19.5f, 14.5f, 19.5f)
+                stroke(10.5f, 22f, 13.5f, 22f)
+                stroke(12f, 0.5f, 12f, 1.5f)
+                stroke(2f, 9.5f, 3.5f, 9.5f)
+                stroke(20.5f, 9.5f, 22f, 9.5f)
+                stroke(4.5f, 2.5f, 5.5f, 3.5f)
+                stroke(19.5f, 2.5f, 18.5f, 3.5f)
+            }
+            Glyph.TRASH -> {
+                stroke(3f, 5f, 21f, 5f)
+                stroke(9f, 2.5f, 15f, 2.5f)
+                val can = Path().apply {
+                    moveTo(5f * u, 5f * u)
+                    lineTo(6f * u, 19f * u)
+                    quadraticTo(6.3f * u, 21.5f * u, 9f * u, 21.5f * u)
+                    lineTo(15f * u, 21.5f * u)
+                    quadraticTo(17.7f * u, 21.5f * u, 18f * u, 19f * u)
+                    lineTo(19f * u, 5f * u)
+                }
+                drawPath(can, tint, style = Stroke(line, cap = StrokeCap.Round))
+                stroke(10f, 10f, 10f, 16f)
+                stroke(14f, 10f, 14f, 16f)
+            }
+            Glyph.HEART, Glyph.HEART_FILLED -> {
+                val heart = Path().apply {
+                    moveTo(12f * u, 21f * u)
+                    cubicTo(5f * u, 16f * u, 2f * u, 12.5f * u, 2f * u, 8.5f * u)
+                    cubicTo(2f * u, 2.5f * u, 9.5f * u, 1.5f * u, 12f * u, 6.5f * u)
+                    cubicTo(14.5f * u, 1.5f * u, 22f * u, 2.5f * u, 22f * u, 8.5f * u)
+                    cubicTo(22f * u, 12.5f * u, 19f * u, 16f * u, 12f * u, 21f * u)
+                    close()
+                }
+                if (glyph == Glyph.HEART_FILLED) drawPath(heart, tint)
+                drawPath(heart, tint, style = Stroke(line))
+            }
+            Glyph.EDIT -> {
+                val frame = Path().apply {
+                    moveTo(13f * u, 3f * u)
+                    lineTo(6f * u, 3f * u)
+                    quadraticTo(3f * u, 3f * u, 3f * u, 6f * u)
+                    lineTo(3f * u, 18f * u)
+                    quadraticTo(3f * u, 21f * u, 6f * u, 21f * u)
+                    lineTo(18f * u, 21f * u)
+                    quadraticTo(21f * u, 21f * u, 21f * u, 18f * u)
+                    lineTo(21f * u, 11f * u)
+                }
+                drawPath(frame, tint, style = Stroke(line, cap = StrokeCap.Round))
+                stroke(11f, 13f, 21f, 3f)
+            }
+            Glyph.INFO -> {
+                drawCircle(tint, 10f * u, point(12f, 12f), style = Stroke(line))
+                stroke(12f, 11f, 12f, 17f)
+                drawCircle(tint, 1.1f * u, point(12f, 7.5f))
+            }
+            Glyph.SAVE -> {
+                box(3f, 3f, 18f, 18f)
+                stroke(7f, 13f, 17f, 13f)
+                stroke(9f, 7.5f, 15f, 7.5f)
+            }
+            Glyph.ROTATE -> {
+                box(7f, 9f, 13f, 13f)
+                drawArc(tint, 180f, 90f, false, point(3f, 3f), Size(14f * u, 14f * u), style = Stroke(line, cap = StrokeCap.Round))
+                stroke(3f, 10f, 1.5f, 7.5f)
+                stroke(3f, 10f, 5.5f, 8.5f)
+            }
+            Glyph.MIRROR -> {
+                stroke(12f, 3f, 12f, 21f)
+                val left = Path().apply {
+                    moveTo(2.5f * u, 7f * u)
+                    lineTo(8.5f * u, 12f * u)
+                    lineTo(2.5f * u, 17f * u)
+                    close()
+                }
+                val right = Path().apply {
+                    moveTo(21.5f * u, 7f * u)
+                    lineTo(15.5f * u, 12f * u)
+                    lineTo(21.5f * u, 17f * u)
+                    close()
+                }
+                drawPath(left, tint, style = Stroke(line))
+                drawPath(right, tint)
+            }
+            Glyph.RETOUCH -> {
+                drawArc(tint, -60f, 290f, false, point(4f, 4f), Size(17f * u, 17f * u), style = Stroke(line, cap = StrokeCap.Round))
+                stroke(5f, 1.5f, 5f, 8.5f)
+                stroke(1.5f, 5f, 8.5f, 5f)
+            }
+            Glyph.CROP -> {
+                stroke(7f, 2f, 7f, 17f)
+                stroke(7f, 17f, 22f, 17f)
+                stroke(2f, 7f, 17f, 7f)
+                stroke(17f, 7f, 17f, 22f)
+            }
+            Glyph.ADJUST -> {
+                stroke(2f, 7f, 13f, 7f)
+                drawCircle(tint, 3f * u, point(16f, 7f), style = Stroke(line))
+                stroke(19f, 7f, 22f, 7f)
+                stroke(2f, 17f, 5f, 17f)
+                drawCircle(tint, 3f * u, point(8f, 17f), style = Stroke(line))
+                stroke(11f, 17f, 22f, 17f)
+            }
+            Glyph.FILTER -> {
+                drawCircle(tint, 5.5f * u, point(12f, 8f), style = Stroke(line))
+                drawCircle(tint, 5.5f * u, point(8f, 15f), style = Stroke(line))
+                drawCircle(tint, 5.5f * u, point(16f, 15f), style = Stroke(line))
+            }
+            Glyph.DOODLE -> {
+                stroke(9f, 13f, 19f, 3f)
+                stroke(19f, 3f, 21f, 5f)
+                stroke(21f, 5f, 11f, 15f)
+                stroke(11f, 15f, 9f, 13f)
+                drawCircle(tint, 3f * u, point(6.5f, 17.5f), style = Stroke(line))
+            }
+            Glyph.MOSAIC -> {
+                box(3f, 3f, 18f, 18f)
+                drawRect(tint, point(6f, 12f), Size(6f * u, 6f * u))
+                drawRect(tint, point(12f, 6f), Size(6f * u, 6f * u))
             }
         }
     }
@@ -323,10 +481,13 @@ internal fun MediaThumb(
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
-    badge: String? = null
+    badge: String? = null,
+    modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    onExpand: (() -> Unit)? = null
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .aspectRatio(1f)
             .background(FolioField)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
@@ -338,9 +499,15 @@ internal fun MediaThumb(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
+        if (selected) Box(modifier = Modifier.fillMaxSize().background(Color(0x73FFFFFF)))
         val overlay = TextStyle(fontSize = 12.sp, shadow = Shadow(Color.Black, blurRadius = 6f))
         if (badge != null) {
-            Text(badge, color = Color.White, style = overlay, modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp))
+            Text(
+                badge,
+                color = Color.White,
+                style = overlay,
+                modifier = Modifier.align(if (selecting) Alignment.BottomStart else Alignment.BottomEnd).padding(6.dp)
+            )
         } else if (item.isVideo) {
             Text(
                 formatDuration(item.durationMs),
@@ -349,16 +516,38 @@ internal fun MediaThumb(
                 modifier = Modifier.align(Alignment.BottomStart).padding(5.dp)
             )
         }
-        if (selected) {
-            Box(modifier = Modifier.fillMaxSize().background(Color(0x664D8DFF))) {
-                Icon(
-                    Icons.Rounded.CheckCircle,
-                    contentDescription = "Selected",
-                    tint = Color.White,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
-                )
+        if (selecting && onExpand != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .clickable(onClick = onExpand)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0x55000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                GlyphIcon(Glyph.EXPAND, Color.White, Modifier.size(14.dp).semantics { contentDescription = "Preview" })
             }
         }
+        if (selecting) {
+            SelectBox(selected, Modifier.align(Alignment.BottomEnd).padding(7.dp))
+        }
+    }
+}
+
+@Composable
+internal fun SelectBox(checked: Boolean, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = modifier
+            .size(20.dp)
+            .clip(shape)
+            .background(if (checked) FolioBlue else Color(0x33000000))
+            .border(1.5.dp, if (checked) FolioBlue else Color.White, shape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (checked) GlyphIcon(Glyph.CHECK, Color.White, Modifier.size(16.dp).semantics { contentDescription = "Selected" })
     }
 }
 
@@ -370,7 +559,9 @@ internal fun MediaGrid(
     imageLoader: ImageLoader,
     onTap: (Int) -> Unit,
     onLongPress: (MediaItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    onExpand: ((Int) -> Unit)? = null
 ) {
     Box(modifier = modifier) {
         LazyVerticalGrid(
@@ -382,7 +573,16 @@ internal fun MediaGrid(
         ) {
             items(items.size, key = { items[it].id }) { index ->
                 val item = items[index]
-                MediaThumb(item, imageLoader, item.id in selectedIds, { onTap(index) }, { onLongPress(item) })
+                MediaThumb(
+                    item = item,
+                    imageLoader = imageLoader,
+                    selected = item.id in selectedIds,
+                    onClick = { onTap(index) },
+                    onLongClick = { onLongPress(item) },
+                    modifier = Modifier.animateItem(),
+                    selecting = selecting,
+                    onExpand = onExpand?.let { expand -> { expand(index) } }
+                )
             }
         }
         FastScroller(state = state, itemCount = items.size)
