@@ -5,6 +5,25 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-23
+
+### Added
+- Photos timeline grouped by day with place names, item counts, search bar and map shortcut.
+- All photos mosaic cover, "More albums" list, "Others" albums and "Recently deleted" entry on the Albums screen.
+- Sort albums screen with drag-to-reorder and sorting by name or item count.
+- "My favourites" album and a favourite button in the viewer.
+- Settings and About screens.
+- Highlights memory cards that play as slideshows.
+- Discover screen with Create story, Petal Clip and Create collage tiles, plus People, Places and Miscellaneous rows.
+- Slide transitions between screens.
+
+### Changed
+- Albums overflow menu now lists Sort albums, Hidden items, Settings and About.
+- Hidden items, Recently deleted and the New album dialog are redesigned.
+- Hidden items asks for authentication each time it holds content.
+- Media is ordered by capture time.
+- Synology Drive sync moved into Settings.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added
