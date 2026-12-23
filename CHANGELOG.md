@@ -5,6 +5,19 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-23
+
+### Added
+- Huawei Gallery style Albums screen with search bar, "All photos" hero card, "Videos" album and 2/3 column layout toggle.
+- New album creation that moves selected photos and videos into `Pictures/<name>`.
+- Fast scroller on photo grids and system back navigation.
+
+### Changed
+- Pure black theme with blue accent and four tabs: Photos, Albums, Highlights and Discover.
+- Photo grids use four edge-to-edge columns.
+- AI Search and Map moved into Discover; Collage and Movie Maker moved into Highlights.
+- Hidden albums, trash and Synology sync moved into the overflow menu; long-press an album to hide it.
+
 ## [1.0.0] - 2026-12-22
 
 ### Added
