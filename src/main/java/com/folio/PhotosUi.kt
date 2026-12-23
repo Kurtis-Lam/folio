@@ -75,7 +75,9 @@ internal fun PhotosGrid(
     onSearch: () -> Unit,
     onTap: (Int) -> Unit,
     onLongPress: (MediaItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    onExpand: ((Int) -> Unit)? = null
 ) {
     val sections = remember(items) { buildDaySections(items) }
     Box(modifier = modifier) {
@@ -108,11 +110,14 @@ internal fun PhotosGrid(
                 items(section.items.size, key = { section.items[it].id }) { offset ->
                     val item = section.items[offset]
                     MediaThumb(
-                        item,
-                        imageLoader,
-                        item.id in selectedIds,
-                        { onTap(section.start + offset) },
-                        { onLongPress(item) }
+                        item = item,
+                        imageLoader = imageLoader,
+                        selected = item.id in selectedIds,
+                        onClick = { onTap(section.start + offset) },
+                        onLongClick = { onLongPress(item) },
+                        modifier = Modifier.animateItem(),
+                        selecting = selecting,
+                        onExpand = onExpand?.let { expand -> { expand(section.start + offset) } }
                     )
                 }
             }
