@@ -28,7 +28,9 @@ Before finishing **any** code or feature change to this repository, you **MUST**
 - **Package / Application ID**: `com.folio`
 - **Tech Stack**: Kotlin 2.0, Jetpack Compose (Material 3), Android Gradle Plugin 8.7.3, minSdk 30, targetSdk 35, JDK 17.
 - **Key Source Files** (`src/main/java/com/folio/`):
-  - `MainActivity.kt` — Navigation shell and Jetpack Compose UI screens (Timeline, Albums, People/AI Search, Map, Create Collage/Movie, Hidden Vault, Trash, Sync Settings, Viewer, Slideshow).
+  - `MainActivity.kt` — Navigation shell and Jetpack Compose UI screens (Timeline, Map, Create Collage/Movie, Sync Settings, Viewer, Slideshow).
+  - `GalleryUi.kt`, `PhotosUi.kt`, `AlbumsUi.kt`, `HighlightsUi.kt`, `DiscoverUi.kt`, `LibraryUi.kt` — Shared components and the Photos, Albums, Highlights, Discover, Hidden items, Recently deleted, Settings and About screens.
+  - `Places.kt` — Cached reverse geocoding of photo locations.
   - `Media.kt` — `MediaStore` loader for photos, videos, albums, trash, and EXIF GPS metadata.
   - `Sync.kt` — Synology Drive File Station API client, `EncryptedSharedPreferences` config, and `WorkManager` background sync worker.
   - `Editor.kt` — Huawei built-in photo/video editor launcher (`com.huawei.photos` / `com.android.gallery3d` / `com.huawei.videoeditor`), system `ACTION_EDIT` fallback, and in-app photo adjustment editor.
