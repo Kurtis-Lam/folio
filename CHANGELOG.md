@@ -5,6 +5,14 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-23
+
+### Added
+- Forced in-app updater that downloads and installs the latest GitHub Release.
+
+### Changed
+- Releases are signed with a fixed key from repository secrets. Versions 1.1.0 and older must be uninstalled once before installing this one.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added
