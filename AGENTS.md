@@ -18,6 +18,11 @@ Before finishing **any** code or feature change to this repository, you **MUST**
    - The workflow builds the APK (`gradle assembleDebug`) and checks whether tag `v<VERSION>` exists.
    - If `v<VERSION>` does not exist yet, GitHub Actions automatically creates tag `v<VERSION>` and publishes a GitHub Release with the release notes from `CHANGELOG.md` and the built APK (`folio-v<VERSION>-debug.apk`) attached.
 
+## Signing and In-App Updates (REQUIRED)
+
+- Every release must be signed with the same key, stored in the `FOLIO_KEYSTORE_BASE64` and `FOLIO_KEYSTORE_PASSWORD` repository secrets (PKCS12, alias `folio`). Changing it breaks updates for installed apps.
+- `Updater.kt` forces an update when the latest GitHub Release is newer than the installed version. It relies on the `vX.Y.Z` tag and the `folio-vX.Y.Z-debug.apk` asset name.
+
 ## Project Overview
 
 - **Package / Application ID**: `com.folio`
