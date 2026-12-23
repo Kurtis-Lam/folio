@@ -1,0 +1,685 @@
+package com.folio
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private enum class EditTool(val label: String, val glyph: Glyph) {
+    RETOUCH("Auto retouch", Glyph.RETOUCH),
+    CROP("Crop", Glyph.CROP),
+    ADJUST("Adjust", Glyph.ADJUST),
+    FILTER("Filter", Glyph.FILTER),
+    DOODLE("Doodle", Glyph.DOODLE),
+    MOSAIC("Mosaic", Glyph.MOSAIC)
+}
+
+private enum class Adjustment(val label: String) { BRIGHTNESS("Brightness"), CONTRAST("Contrast"), SATURATION("Saturation") }
+
+private class Aspect(val label: String, val ratio: Float?)
+
+private class Grip(val left: Boolean, val top: Boolean, val right: Boolean, val bottom: Boolean) {
+    val moves: Boolean get() = left && top && right && bottom
+}
+
+private class Viewport(val scale: Float, val x: Float, val y: Float) {
+    fun rect(crop: CropRect, width: Int, height: Int) = Rect(
+        x + crop.left * width * scale,
+        y + crop.top * height * scale,
+        x + crop.right * width * scale,
+        y + crop.bottom * height * scale
+    )
+}
+
+private const val MIN_CROP = 0.08f
+
+private val doodleColors = listOf(
+    Color.White, Color.Black, Color(0xFFF44336), Color(0xFFFF9800),
+    Color(0xFFFFEB3B), Color(0xFF4CAF50), Color(0xFF4D8DFF), Color(0xFF9C27B0)
+)
+
+private fun viewport(areaWidth: Float, areaHeight: Float, padding: Float, width: Int, height: Int, view: CropRect): Viewport {
+    val viewWidth = (view.right - view.left) * width
+    val viewHeight = (view.bottom - view.top) * height
+    val scale = min((areaWidth - 2 * padding) / viewWidth, (areaHeight - 2 * padding) / viewHeight).coerceAtLeast(0.001f)
+    return Viewport(
+        scale,
+        (areaWidth - viewWidth * scale) / 2f - view.left * width * scale,
+        (areaHeight - viewHeight * scale) / 2f - view.top * height * scale
+    )
+}
+
+private fun centeredCrop(ratio: Float, width: Int, height: Int): CropRect {
+    val normalized = ratio * height / width
+    val cropWidth = if (normalized >= 1f) 1f else normalized
+    val cropHeight = if (normalized >= 1f) 1f / normalized else 1f
+    return CropRect((1f - cropWidth) / 2f, (1f - cropHeight) / 2f, (1f + cropWidth) / 2f, (1f + cropHeight) / 2f)
+}
+
+private fun resize(crop: CropRect, grip: Grip, dx: Float, dy: Float, ratio: Float?): CropRect {
+    if (grip.moves) {
+        val moveX = dx.coerceIn(-crop.left, (1f - crop.right).coerceAtLeast(-crop.left))
+        val moveY = dy.coerceIn(-crop.top, (1f - crop.bottom).coerceAtLeast(-crop.top))
+        return CropRect(crop.left + moveX, crop.top + moveY, crop.right + moveX, crop.bottom + moveY)
+    }
+    val left = if (grip.left) (crop.left + dx).coerceIn(0f, (crop.right - MIN_CROP).coerceAtLeast(0f)) else crop.left
+    val right = if (grip.right) (crop.right + dx).coerceIn((crop.left + MIN_CROP).coerceAtMost(1f), 1f) else crop.right
+    val top = if (grip.top) (crop.top + dy).coerceIn(0f, (crop.bottom - MIN_CROP).coerceAtLeast(0f)) else crop.top
+    val bottom = if (grip.bottom) (crop.bottom + dy).coerceIn((crop.top + MIN_CROP).coerceAtMost(1f), 1f) else crop.bottom
+    if (ratio == null) return CropRect(left, top, right, bottom)
+
+    val centerX = (crop.left + crop.right) / 2f
+    val centerY = (crop.top + crop.bottom) / 2f
+    val wanted = if (grip.left || grip.right) right - left else (bottom - top) * ratio
+    val maxWidth = when {
+        grip.left -> crop.right
+        grip.right -> 1f - crop.left
+        else -> 2f * min(centerX, 1f - centerX)
+    }
+    val maxHeight = when {
+        grip.top -> crop.bottom
+        grip.bottom -> 1f - crop.top
+        else -> 2f * min(centerY, 1f - centerY)
+    }
+    val width = min(wanted.coerceAtLeast(MIN_CROP), min(maxWidth, maxHeight * ratio))
+    val height = width / ratio
+    val newLeft = when {
+        grip.left -> crop.right - width
+        grip.right -> crop.left
+        else -> centerX - width / 2f
+    }
+    val newTop = when {
+        grip.top -> crop.bottom - height
+        grip.bottom -> crop.top
+        else -> centerY - height / 2f
+    }
+    return CropRect(newLeft, newTop, newLeft + width, newTop + height)
+}
+
+@Composable
+internal fun PhotoEditorScreen(
+    item: MediaItem,
+    onClose: () -> Unit,
+    onSaved: (Uri, Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val loaded by produceState<Result<EditSource>?>(null, item.uri) {
+        value = withContext(Dispatchers.IO) { runCatching { EditSource(PhotoExport.decode(context, item.uri, 1600)) } }
+    }
+    var state by remember { mutableStateOf(EditState()) }
+    var tool by remember { mutableStateOf(EditTool.CROP) }
+    var aspect by remember { mutableStateOf("Custom") }
+    var adjustment by remember { mutableStateOf(Adjustment.BRIGHTNESS) }
+    var doodleColor by remember { mutableIntStateOf(Color(0xFFF44336).toArgb()) }
+    var brush by remember { mutableFloatStateOf(0.015f) }
+    var mosaicBrush by remember { mutableFloatStateOf(0.07f) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    var confirmSave by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+
+    val changed = state != EditState()
+    val source = loaded?.getOrNull()
+    val screen = LocalConfiguration.current
+    val aspects = listOf(
+        Aspect("Custom", null),
+        Aspect("Full screen", screen.screenWidthDp.toFloat() / screen.screenHeightDp),
+        Aspect("1:1", 1f),
+        Aspect("3:4", 3f / 4f),
+        Aspect("4:3", 4f / 3f),
+        Aspect("2:3", 2f / 3f),
+        Aspect("3:2", 3f / 2f),
+        Aspect("9:16", 9f / 16f),
+        Aspect("16:9", 16f / 9f)
+    )
+
+    fun close() {
+        if (saving) return
+        if (changed) confirmDiscard = true else onClose()
+    }
+
+    fun save(replace: Boolean) {
+        confirmSave = false
+        saving = true
+        scope.launch {
+            val result = PhotoExport.save(context, item, state, replace)
+            saving = false
+            result.onSuccess { onSaved(it, replace) }
+                .onFailure { Toast.makeText(context, "Save failed: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    BackHandler { close() }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+        Column {
+            HeaderBar(title = "Edit", navigation = { HeaderAction(Glyph.BACK, "Back") { close() } }) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = changed && !saving) { confirmSave = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlyphIcon(Glyph.SAVE, if (changed) FolioText else Color(0xFF555555), Modifier.size(22.dp))
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
+                if (source != null) {
+                    EditCanvas(
+                        source = source,
+                        state = state,
+                        tool = tool,
+                        ratio = aspects.firstOrNull { it.label == aspect }?.ratio,
+                        brushColor = doodleColor,
+                        brushWidth = if (tool == EditTool.MOSAIC) mosaicBrush else brush,
+                        onChange = { state = it }
+                    )
+                } else if (loaded != null) {
+                    Text("Can't open this photo", color = FolioSubtle)
+                } else {
+                    CircularProgressIndicator()
+                }
+                if (saving) CircularProgressIndicator()
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().height(168.dp),
+                verticalArrangement = Arrangement.Bottom,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (source != null) {
+                    when (tool) {
+                        EditTool.RETOUCH -> Row(
+                            modifier = Modifier.padding(bottom = 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Pill("Original", !state.retouch) { state = state.copy(retouch = false) }
+                            Pill("Enhance", state.retouch) { state = state.copy(retouch = true) }
+                        }
+                        EditTool.CROP -> {
+                            Text(
+                                "Reset",
+                                color = if (changed) FolioBlue else Color.Transparent,
+                                fontSize = 14.sp,
+                                modifier = Modifier
+                                    .clickable(enabled = changed) {
+                                        state = EditState()
+                                        aspect = "Custom"
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                HeaderAction(Glyph.ROTATE, "Rotate 90 degrees") {
+                                    state = state.rotatedLeft()
+                                    aspect = "Custom"
+                                }
+                                AngleRuler(state.angle, { state = state.copy(angle = it) }, Modifier.weight(1f))
+                                HeaderAction(Glyph.MIRROR, "Mirror") { state = state.mirrored() }
+                            }
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                aspects.forEach { option ->
+                                    AspectChip(option.label, aspect == option.label) {
+                                        aspect = option.label
+                                        state = state.copy(
+                                            crop = option.ratio?.let {
+                                                centeredCrop(it, source.frameWidth(state), source.frameHeight(state))
+                                            } ?: CropRect()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        EditTool.ADJUST -> {
+                            val values = state.adjustments
+                            val value = when (adjustment) {
+                                Adjustment.BRIGHTNESS -> values.brightness
+                                Adjustment.CONTRAST -> values.contrast
+                                Adjustment.SATURATION -> values.saturation
+                            }
+                            val range = when (adjustment) {
+                                Adjustment.BRIGHTNESS -> -80f..80f
+                                Adjustment.CONTRAST -> 0.6f..1.4f
+                                Adjustment.SATURATION -> 0f..2f
+                            }
+                            Slider(
+                                value = value,
+                                valueRange = range,
+                                onValueChange = {
+                                    state = state.copy(
+                                        adjustments = when (adjustment) {
+                                            Adjustment.BRIGHTNESS -> values.copy(brightness = it)
+                                            Adjustment.CONTRAST -> values.copy(contrast = it)
+                                            Adjustment.SATURATION -> values.copy(saturation = it)
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.padding(horizontal = 32.dp)
+                            )
+                            Row(
+                                modifier = Modifier.padding(bottom = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Adjustment.entries.forEach { option ->
+                                    Pill(option.label, adjustment == option) { adjustment = option }
+                                }
+                            }
+                        }
+                        EditTool.FILTER -> FilterStrip(source, state.adjustments.preset) {
+                            state = state.copy(adjustments = state.adjustments.copy(preset = it))
+                        }
+                        EditTool.DOODLE, EditTool.MOSAIC -> {
+                            val mosaic = tool == EditTool.MOSAIC
+                            if (!mosaic) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    doodleColors.forEach { color ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(color)
+                                                .border(
+                                                    if (doodleColor == color.toArgb()) 3.dp else 1.dp,
+                                                    if (doodleColor == color.toArgb()) FolioBlue else Color(0xFF666666),
+                                                    CircleShape
+                                                )
+                                                .clickable { doodleColor = color.toArgb() }
+                                        )
+                                    }
+                                }
+                            }
+                            Slider(
+                                value = if (mosaic) mosaicBrush else brush,
+                                valueRange = if (mosaic) 0.03f..0.15f else 0.005f..0.05f,
+                                onValueChange = { if (mosaic) mosaicBrush = it else brush = it },
+                                modifier = Modifier.padding(horizontal = 32.dp)
+                            )
+                            val last = state.strokes.indexOfLast { it.mosaic == mosaic }
+                            Box(modifier = Modifier.padding(bottom = 10.dp)) {
+                                Pill("Undo", false) {
+                                    if (last >= 0) state = state.copy(strokes = state.strokes.filterIndexed { i, _ -> i != last })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                EditTool.entries.forEach { option ->
+                    val tint = if (tool == option) FolioBlue else FolioText
+                    Column(
+                        modifier = Modifier
+                            .width(72.dp)
+                            .height(60.dp)
+                            .clickable(role = Role.Tab) { tool = option },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        GlyphIcon(option.glyph, tint, Modifier.size(22.dp))
+                        Spacer(Modifier.height(5.dp))
+                        Text(option.label, color = tint, fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmDiscard) {
+        ConfirmSheet("Discard changes?", "DISCARD", FolioBlue, { confirmDiscard = false }) {
+            confirmDiscard = false
+            onClose()
+        }
+    }
+    if (confirmSave) {
+        FolioSheet({ confirmSave = false }) {
+            Text("Save as new or replace original?", color = FolioText, fontSize = 20.sp, modifier = Modifier.padding(8.dp))
+            Text(
+                "Replaced originals can be found in Recently deleted.",
+                color = FolioText,
+                fontSize = 15.sp,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+            SheetButton("SAVE AS NEW", FolioBlue, Modifier.fillMaxWidth()) { save(false) }
+            SheetButton("REPLACE ORIGINAL", FolioBlue, Modifier.fillMaxWidth()) { save(true) }
+            SheetButton("CANCEL", FolioBlue, Modifier.fillMaxWidth()) { confirmSave = false }
+        }
+    }
+}
+
+@Composable
+private fun EditCanvas(
+    source: EditSource,
+    state: EditState,
+    tool: EditTool,
+    ratio: Float?,
+    brushColor: Int,
+    brushWidth: Float,
+    onChange: (EditState) -> Unit
+) {
+    val current by rememberUpdatedState(state)
+    val currentRatio by rememberUpdatedState(ratio)
+    val color by rememberUpdatedState(brushColor)
+    val width by rememberUpdatedState(brushWidth)
+    val change by rememberUpdatedState(onChange)
+
+    val input = when (tool) {
+        EditTool.CROP -> Modifier.pointerInput(source) {
+            var grip: Grip? = null
+            var working = CropRect()
+            detectDragGestures(
+                onDragStart = { position ->
+                    val frameWidth = source.frameWidth(current)
+                    val frameHeight = source.frameHeight(current)
+                    val view = viewport(size.width.toFloat(), size.height.toFloat(), 18.dp.toPx(), frameWidth, frameHeight, CropRect())
+                    val rect = view.rect(current.crop, frameWidth, frameHeight)
+                    val reach = 32.dp.toPx()
+                    val inRows = position.y > rect.top - reach && position.y < rect.bottom + reach
+                    val inColumns = position.x > rect.left - reach && position.x < rect.right + reach
+                    val left = inRows && abs(position.x - rect.left) < reach
+                    val right = !left && inRows && abs(position.x - rect.right) < reach
+                    val top = inColumns && abs(position.y - rect.top) < reach
+                    val bottom = !top && inColumns && abs(position.y - rect.bottom) < reach
+                    working = current.crop
+                    grip = when {
+                        left || right || top || bottom -> Grip(left, top, right, bottom)
+                        rect.contains(position) -> Grip(true, true, true, true)
+                        else -> null
+                    }
+                },
+                onDrag = { pointer, amount ->
+                    val active = grip ?: return@detectDragGestures
+                    pointer.consume()
+                    val frameWidth = source.frameWidth(current)
+                    val frameHeight = source.frameHeight(current)
+                    val view = viewport(size.width.toFloat(), size.height.toFloat(), 18.dp.toPx(), frameWidth, frameHeight, CropRect())
+                    working = resize(
+                        working,
+                        active,
+                        amount.x / (frameWidth * view.scale),
+                        amount.y / (frameHeight * view.scale),
+                        currentRatio?.let { it * frameHeight / frameWidth }
+                    )
+                    change(current.copy(crop = working))
+                }
+            )
+        }
+        EditTool.DOODLE, EditTool.MOSAIC -> Modifier.pointerInput(source, tool) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val frameWidth = source.frameWidth(current)
+                val frameHeight = source.frameHeight(current)
+                val view = viewport(size.width.toFloat(), size.height.toFloat(), 18.dp.toPx(), frameWidth, frameHeight, current.crop)
+                val inverse = android.graphics.Matrix()
+                PhotoRenderer.straighten(current.angle, frameWidth.toFloat(), frameHeight.toFloat()).invert(inverse)
+                fun toPoint(position: Offset): EditPoint {
+                    val point = floatArrayOf((position.x - view.x) / view.scale, (position.y - view.y) / view.scale)
+                    inverse.mapPoints(point)
+                    return EditPoint(point[0] / frameWidth, point[1] / frameHeight)
+                }
+                val before = current.strokes
+                val points = mutableListOf(toPoint(down.position))
+                fun publish() = change(
+                    current.copy(strokes = before + EditStroke(tool == EditTool.MOSAIC, color, width, points.toList()))
+                )
+                publish()
+                drag(down.id) { pointer ->
+                    points.add(toPoint(pointer.position))
+                    publish()
+                    pointer.consume()
+                }
+            }
+        }
+        else -> Modifier
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize().then(input)) {
+        val frameWidth = source.frameWidth(state)
+        val frameHeight = source.frameHeight(state)
+        val cropping = tool == EditTool.CROP
+        val shown = if (cropping) CropRect() else state.crop
+        val view = viewport(size.width, size.height, 18.dp.toPx(), frameWidth, frameHeight, shown)
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            native.save()
+            native.translate(view.x, view.y)
+            native.scale(view.scale, view.scale)
+            native.clipRect(
+                shown.left * frameWidth,
+                shown.top * frameHeight,
+                shown.right * frameWidth,
+                shown.bottom * frameHeight
+            )
+            PhotoRenderer.draw(native, source, state)
+            native.restore()
+        }
+        if (!cropping) return@Canvas
+
+        val full = view.rect(CropRect(), frameWidth, frameHeight)
+        val rect = view.rect(state.crop, frameWidth, frameHeight)
+        val shade = Color(0xA6000000)
+        drawRect(shade, full.topLeft, Size(full.width, rect.top - full.top))
+        drawRect(shade, Offset(full.left, rect.bottom), Size(full.width, full.bottom - rect.bottom))
+        drawRect(shade, Offset(full.left, rect.top), Size(rect.left - full.left, rect.height))
+        drawRect(shade, Offset(rect.right, rect.top), Size(full.right - rect.right, rect.height))
+
+        val grid = Color(0x55FFFFFF)
+        for (column in 1 until 6) {
+            val x = rect.left + rect.width * column / 6
+            drawLine(grid, Offset(x, rect.top), Offset(x, rect.bottom), 1f)
+        }
+        for (row in 1 until 3) {
+            val y = rect.top + rect.height * row / 3
+            drawLine(grid, Offset(rect.left, y), Offset(rect.right, y), 1f)
+        }
+        drawRect(Color(0xAAFFFFFF), rect.topLeft, rect.size, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+
+        val arm = 20.dp.toPx()
+        val thick = 4.dp.toPx()
+        listOf(rect.left to 1f, rect.right to -1f).forEach { (x, sx) ->
+            listOf(rect.top to 1f, rect.bottom to -1f).forEach { (y, sy) ->
+                drawLine(Color.White, Offset(x - sx * thick / 2, y), Offset(x + sx * arm, y), thick)
+                drawLine(Color.White, Offset(x, y - sy * thick / 2), Offset(x, y + sy * arm), thick)
+            }
+        }
+        listOf(rect.top, rect.bottom).forEach { y ->
+            drawLine(Color.White, Offset(rect.center.x - arm / 2, y), Offset(rect.center.x + arm / 2, y), thick)
+        }
+        listOf(rect.left, rect.right).forEach { x ->
+            drawLine(Color.White, Offset(x, rect.center.y - arm / 2), Offset(x, rect.center.y + arm / 2), thick)
+        }
+    }
+}
+
+@Composable
+private fun AngleRuler(angle: Float, onAngle: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val current by rememberUpdatedState(angle)
+    val change by rememberUpdatedState(onAngle)
+    val measurer = rememberTextMeasurer()
+    Canvas(
+        modifier = modifier
+            .height(44.dp)
+            .clipToBounds()
+            .pointerInput(Unit) {
+                var value = 0f
+                detectHorizontalDragGestures(onDragStart = { value = current }) { pointer, amount ->
+                    pointer.consume()
+                    value = (value - amount / 6.dp.toPx()).coerceIn(-45f, 45f)
+                    change(if (abs(value) < 0.6f) 0f else value)
+                }
+            }
+    ) {
+        val step = 6.dp.toPx()
+        val center = size.width / 2f
+        for (degree in -45..45) {
+            val x = center + (degree - angle) * step
+            if (x < 0f || x > size.width) continue
+            val fade = (1f - abs(x - center) / center).coerceIn(0.15f, 1f)
+            drawLine(
+                Color.White.copy(alpha = fade * 0.6f),
+                Offset(x, size.height - 14.dp.toPx()),
+                Offset(x, size.height - 4.dp.toPx()),
+                1.dp.toPx()
+            )
+            if (degree % 10 == 0) {
+                val label = measurer.measure(degree.toString(), TextStyle(fontSize = 12.sp))
+                drawText(label, Color.White.copy(alpha = fade), Offset(x - label.size.width / 2f, 4.dp.toPx()))
+            }
+        }
+        drawLine(Color.White, Offset(center, size.height - 20.dp.toPx()), Offset(center, size.height), 2.dp.toPx())
+    }
+}
+
+@Composable
+private fun AspectChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val tint = if (selected) Color.Black else FolioText
+    Column(
+        modifier = Modifier.width(66.dp).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(if (selected) Color(0xFFD6D6D6) else Color(0xFF2A2A2A)),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier.size(22.dp).border(1.5.dp, tint, RoundedCornerShape(4.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                val mark = when (label) {
+                    "Custom" -> "…"
+                    "Full screen" -> "↕"
+                    else -> label
+                }
+                Text(mark, color = tint, fontSize = if (label.contains(':')) 8.sp else 12.sp, maxLines = 1)
+            }
+        }
+        Text(label, color = if (selected) FolioText else FolioSubtle, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
+@Composable
+private fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (selected) Color.Black else FolioText,
+        fontSize = 14.sp,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) Color(0xFFD6D6D6) else Color(0xFF2A2A2A))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 9.dp)
+    )
+}
+
+@Composable
+private fun FilterStrip(source: EditSource, selected: FilterPreset, onSelect: (FilterPreset) -> Unit) {
+    val thumbnail = remember(source) {
+        val bitmap = source.bitmap
+        val scale = 160f / maxOf(bitmap.width, bitmap.height)
+        Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * scale).toInt().coerceAtLeast(1),
+            (bitmap.height * scale).toInt().coerceAtLeast(1),
+            true
+        ).asImageBitmap()
+    }
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        FilterPreset.entries.forEach { preset ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onSelect(preset) }) {
+                Image(
+                    bitmap = thumbnail,
+                    contentDescription = preset.label,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = ColorFilter.colorMatrix(
+                        ColorMatrix(InAppPhotoEditor.buildColorMatrix(PhotoAdjustments(preset = preset)).array)
+                    ),
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(2.dp, if (preset == selected) FolioBlue else Color.Transparent, RoundedCornerShape(10.dp))
+                )
+                Text(preset.label, color = if (preset == selected) FolioBlue else FolioText, fontSize = 12.sp)
+            }
+        }
+    }
+}
