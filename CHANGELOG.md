@@ -5,6 +5,26 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-23
+
+### Added
+- Selection mode with item checkboxes, preview, select all and a Share, Compare, Create, Delete and More bar.
+- Compare view for two to four photos.
+- Share sheet with previews, privacy options, app targets, Huawei Share, Copy and Print.
+- Photo details panel with exposure data, histogram, device model and path.
+- On-device "Extract text" for photos.
+- Editor tools for crop, straighten, rotate, mirror, auto retouch, adjust, filter, doodle and mosaic.
+- Save as new or replace original, with replaced originals moved to Recently deleted.
+- Optional media management access so deleting and replacing need no second system prompt.
+
+### Changed
+- The viewer is redesigned with swipe paging, date and place header, and a Share, Favourite, Edit, Delete and More bar.
+- Edit opens Folio's editor for photos. Other editors are under More.
+- Delete and discard confirmations use bottom sheets.
+
+### Fixed
+- Edited photos keep their orientation, capture date and location metadata.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added
