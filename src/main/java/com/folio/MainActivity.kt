@@ -1,38 +1,45 @@
 package com.folio
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.IntentSender
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,12 +48,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Face
@@ -54,7 +59,6 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -78,8 +82,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -94,6 +96,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,6 +108,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -117,10 +123,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -130,18 +141,6 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-private enum class MainTab(val label: String) {
-    PHOTOS("Photos"),
-    ALBUMS("Albums"),
-    SEARCH("AI Search"),
-    MAP("Map"),
-    CREATE("Create")
-}
 
 private enum class UtilityScreen {
     NONE,
@@ -154,14 +153,29 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Configuration.getInstance().userAgentValue = packageName
+        window.statusBarColor = android.graphics.Color.BLACK
+        window.navigationBarColor = android.graphics.Color.BLACK
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         setContent {
             val palette = darkColorScheme(
-                primary = Color(0xFFE07A5F),
-                secondary = Color(0xFF81B29A),
-                tertiary = Color(0xFFF2CC8F),
-                background = Color(0xFF0F141B),
-                surface = Color(0xFF171E28),
-                surfaceVariant = Color(0xFF212B38)
+                primary = FolioBlue,
+                onPrimary = Color.White,
+                secondary = FolioBlue,
+                secondaryContainer = Color(0xFF1E3A66),
+                onSecondaryContainer = Color.White,
+                background = Color.Black,
+                onBackground = FolioText,
+                surface = Color.Black,
+                onSurface = FolioText,
+                surfaceVariant = FolioField,
+                onSurfaceVariant = FolioSubtle,
+                surfaceContainerLow = FolioField,
+                surfaceContainer = Color(0xFF222222),
+                surfaceContainerHigh = Color(0xFF222222),
+                surfaceContainerHighest = Color(0xFF262626)
             )
             MaterialTheme(colorScheme = palette) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -227,6 +241,18 @@ private fun FolioApp(activity: FragmentActivity) {
 
     val selectedIds = remember { mutableStateListOf<Long>() }
 
+    val uiPrefs = remember { context.getSharedPreferences("folio_ui", Context.MODE_PRIVATE) }
+    var highlightsSeen by remember { mutableStateOf(uiPrefs.getBoolean("highlights_seen", false)) }
+    var albumColumns by remember { mutableIntStateOf(uiPrefs.getInt("album_columns", 2)) }
+    var discoverMap by remember { mutableStateOf(false) }
+    var focusSearch by remember { mutableStateOf(false) }
+    var showNewAlbumDialog by remember { mutableStateOf(false) }
+    var newAlbumName by remember { mutableStateOf<String?>(null) }
+    var pendingMove by remember { mutableStateOf<Pair<String, List<Uri>>?>(null) }
+    val photosGridState = rememberLazyGridState()
+    val albumsGridState = rememberLazyGridState()
+    val detailGridState = remember(openedAlbum?.bucketId, openedPerson?.id) { LazyGridState() }
+
     fun reloadAll() {
         scope.launch {
             isLoading = true
@@ -254,6 +280,20 @@ private fun FolioApp(activity: FragmentActivity) {
         reloadAll()
     }
 
+    val writeAccessLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val move = pendingMove
+        pendingMove = null
+        if (result.resultCode == Activity.RESULT_OK && move != null) {
+            scope.launch {
+                val moved = MediaRepository.moveToAlbum(context, move.second, move.first)
+                Toast.makeText(context, "Moved $moved item(s) to ${move.first}", Toast.LENGTH_SHORT).show()
+                reloadAll()
+            }
+        }
+    }
+
     fun launchIntentSender(sender: IntentSender?) {
         if (sender != null) {
             intentSenderLauncher.launch(IntentSenderRequest.Builder(sender).build())
@@ -275,6 +315,82 @@ private fun FolioApp(activity: FragmentActivity) {
         allMedia.filter { HiddenVault.isItemHidden(it, hiddenBuckets, hiddenMediaIds) }
     }
     val visibleAlbums = remember(visibleMedia) { MediaRepository.groupAlbums(visibleMedia) }
+    val allPhotosAlbum = remember(visibleMedia) {
+        MediaAlbum(ALL_PHOTOS_ALBUM_ID, "All photos", visibleMedia.firstOrNull()?.uri ?: Uri.EMPTY, visibleMedia.size, visibleMedia)
+    }
+    val albumCards = remember(visibleMedia, visibleAlbums) {
+        val camera = visibleAlbums.firstOrNull { it.name == "Camera" }
+        val videos = visibleMedia.filter { it.isVideo }
+        buildList {
+            camera?.let { add(it) }
+            if (videos.isNotEmpty()) {
+                add(MediaAlbum(VIDEOS_ALBUM_ID, "Videos", videos.first().uri, videos.size, videos))
+            }
+            addAll(visibleAlbums.filterNot { it.bucketId == camera?.bucketId })
+        }
+    }
+
+    fun closeCollection() {
+        selectedIds.clear()
+        newAlbumName = null
+        openedAlbum = null
+        openedPerson = null
+    }
+
+    fun toggleSelected(id: Long) {
+        if (id in selectedIds) selectedIds.remove(id) else selectedIds.add(id)
+    }
+
+    fun hideSelected() {
+        val chosen = visibleMedia.filter { it.id in selectedIds }
+        chosen.forEach { HiddenVault.toggleMediaHidden(context, it.id) }
+        hiddenMediaIds = HiddenVault.getHiddenMediaIds(context)
+        selectedIds.clear()
+        Toast.makeText(context, "Moved ${chosen.size} item(s) to Hidden Vault", Toast.LENGTH_SHORT).show()
+    }
+
+    fun trashSelected() {
+        val chosen = visibleMedia.filter { it.id in selectedIds }
+        launchIntentSender(MediaRepository.createTrashIntentSender(context, chosen.map { it.uri }, true))
+        selectedIds.clear()
+    }
+
+    fun moveSelectedToNewAlbum() {
+        val name = newAlbumName ?: return
+        val uris = visibleMedia.filter { it.id in selectedIds }.map { it.uri }
+        val sender = MediaRepository.createWriteIntentSender(context, uris) ?: return
+        pendingMove = name to uris
+        writeAccessLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        closeCollection()
+    }
+
+    BackHandler(
+        enabled = inAppEditItem != null || viewerIndex >= 0 || utilityScreen != UtilityScreen.NONE ||
+            selectedIds.isNotEmpty() || openedAlbum != null || openedPerson != null
+    ) {
+        when {
+            inAppEditItem != null -> inAppEditItem = null
+            viewerIndex >= 0 -> {
+                viewerIndex = -1
+                slideshowActive = false
+            }
+            utilityScreen != UtilityScreen.NONE -> utilityScreen = UtilityScreen.NONE
+            selectedIds.isNotEmpty() && newAlbumName == null -> selectedIds.clear()
+            else -> closeCollection()
+        }
+    }
+
+    if (showNewAlbumDialog) {
+        NewAlbumDialog(
+            onDismiss = { showNewAlbumDialog = false },
+            onCreate = { name ->
+                showNewAlbumDialog = false
+                selectedIds.clear()
+                newAlbumName = name
+                openedAlbum = allPhotosAlbum
+            }
+        )
+    }
 
     fun openHiddenVault() {
         if (hiddenUnlocked) {
@@ -455,126 +571,87 @@ private fun FolioApp(activity: FragmentActivity) {
 
     // Album detail or Person detail drill-down
     val currentAlbum = openedAlbum
-    if (currentAlbum != null) {
-        val refreshedItems = visibleMedia.filter { it.bucketId == currentAlbum.bucketId }
-        MediaCollectionDetailScreen(
-            title = currentAlbum.name,
-            items = refreshedItems,
-            imageLoader = imageLoader,
-            onBack = { openedAlbum = null },
-            onSlideshow = {
-                if (refreshedItems.isNotEmpty()) {
-                    viewerItems = refreshedItems
-                    viewerIndex = 0
-                    slideshowActive = true
-                }
-            },
-            onOpenItem = { idx ->
-                viewerItems = refreshedItems
-                viewerIndex = idx
-                slideshowActive = false
-            }
-        )
-        return
-    }
-
     val currentPerson = openedPerson
-    if (currentPerson != null) {
-        val personItems = visibleMedia.filter { it.id in currentPerson.mediaIds.toSet() }
-        MediaCollectionDetailScreen(
-            title = currentPerson.name,
-            items = personItems,
-            imageLoader = imageLoader,
-            onBack = { openedPerson = null },
-            onSlideshow = {
-                if (personItems.isNotEmpty()) {
-                    viewerItems = personItems
-                    viewerIndex = 0
-                    slideshowActive = true
-                }
-            },
-            onOpenItem = { idx ->
-                viewerItems = personItems
-                viewerIndex = idx
-                slideshowActive = false
+    if (currentAlbum != null || currentPerson != null) {
+        val collectionItems = when {
+            currentAlbum == null -> {
+                val ids = currentPerson?.mediaIds.orEmpty().toSet()
+                visibleMedia.filter { it.id in ids }
             }
-        )
+            currentAlbum.bucketId == ALL_PHOTOS_ALBUM_ID -> visibleMedia
+            currentAlbum.bucketId == VIDEOS_ALBUM_ID -> visibleMedia.filter { it.isVideo }
+            else -> visibleMedia.filter { it.bucketId == currentAlbum.bucketId }
+        }
+        val picking = newAlbumName != null
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (picking || selectedIds.isNotEmpty()) {
+                HeaderBar(
+                    title = if (picking && selectedIds.isEmpty()) "Select for $newAlbumName" else "${selectedIds.size} selected",
+                    navigation = {
+                        IconButton(onClick = { if (picking) closeCollection() else selectedIds.clear() }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel")
+                        }
+                    }
+                ) {
+                    if (picking) {
+                        IconButton(enabled = selectedIds.isNotEmpty(), onClick = { moveSelectedToNewAlbum() }) {
+                            Icon(Icons.Rounded.Check, contentDescription = "Move to album")
+                        }
+                    } else {
+                        SelectionActions(onHide = { hideSelected() }, onTrash = { trashSelected() })
+                    }
+                }
+            } else {
+                HeaderBar(
+                    title = currentAlbum?.name ?: currentPerson?.name.orEmpty(),
+                    navigation = { HeaderAction(Glyph.BACK, "Back") { closeCollection() } }
+                ) {
+                    OverflowMenu(
+                        listOf(
+                            "Slideshow" to {
+                                if (collectionItems.isNotEmpty()) {
+                                    viewerItems = collectionItems
+                                    viewerIndex = 0
+                                    slideshowActive = true
+                                }
+                            },
+                            "Refresh" to { reloadAll() }
+                        )
+                    )
+                }
+            }
+            MediaGrid(
+                items = collectionItems,
+                state = detailGridState,
+                selectedIds = selectedIds,
+                imageLoader = imageLoader,
+                onTap = { idx ->
+                    if (picking || selectedIds.isNotEmpty()) {
+                        toggleSelected(collectionItems[idx].id)
+                    } else {
+                        viewerItems = collectionItems
+                        viewerIndex = idx
+                        slideshowActive = false
+                    }
+                },
+                onLongPress = { toggleSelected(it.id) },
+                modifier = Modifier.weight(1f).navigationBarsPadding()
+            )
+        }
         return
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (selectedIds.isNotEmpty()) {
-                        Text("${selectedIds.size} selected")
-                    } else {
-                        Text(
-                            if (activeTab == MainTab.PHOTOS) "Folio" else activeTab.label,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
-                navigationIcon = {
-                    if (selectedIds.isNotEmpty()) {
-                        IconButton(onClick = { selectedIds.clear() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
-                        }
-                    }
-                },
-                actions = {
-                    if (selectedIds.isNotEmpty()) {
-                        val chosen = visibleMedia.filter { it.id in selectedIds }
-                        IconButton(onClick = {
-                            chosen.forEach { HiddenVault.toggleMediaHidden(context, it.id) }
-                            hiddenMediaIds = HiddenVault.getHiddenMediaIds(context)
-                            selectedIds.clear()
-                            Toast.makeText(context, "Moved ${chosen.size} item(s) to Hidden Vault", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide selected")
-                        }
-                        IconButton(onClick = {
-                            launchIntentSender(MediaRepository.createTrashIntentSender(context, chosen.map { it.uri }, true))
-                            selectedIds.clear()
-                        }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Trash selected")
-                        }
-                    } else {
-                        if (activeTab == MainTab.PHOTOS && visibleMedia.isNotEmpty()) {
-                            IconButton(onClick = {
-                                viewerItems = visibleMedia
-                                viewerIndex = 0
-                                slideshowActive = true
-                            }) {
-                                Icon(Icons.Rounded.Slideshow, contentDescription = "Slideshow")
-                            }
-                        }
-                        IconButton(onClick = { utilityScreen = UtilityScreen.SYNC }) {
-                            Icon(Icons.Rounded.CloudSync, contentDescription = "Synology Sync")
-                        }
-                        IconButton(onClick = { reloadAll() }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
-                        }
-                    }
-                }
-            )
-        },
+        containerColor = Color.Black,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            NavigationBar {
-                MainTab.entries.forEach { tab ->
-                    val icon = when (tab) {
-                        MainTab.PHOTOS -> Icons.Rounded.PhotoLibrary
-                        MainTab.ALBUMS -> Icons.Rounded.Collections
-                        MainTab.SEARCH -> Icons.Rounded.Search
-                        MainTab.MAP -> Icons.Rounded.Map
-                        MainTab.CREATE -> Icons.Rounded.AutoAwesome
-                    }
-                    NavigationBarItem(
-                        selected = activeTab == tab,
-                        onClick = { activeTab = tab },
-                        icon = { Icon(icon, contentDescription = tab.label) },
-                        label = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
+            FolioBottomBar(selected = activeTab, showHighlightsDot = !highlightsSeen) { tab ->
+                if (tab != activeTab) selectedIds.clear()
+                activeTab = tab
+                focusSearch = false
+                if (tab == MainTab.HIGHLIGHTS && !highlightsSeen) {
+                    highlightsSeen = true
+                    uiPrefs.edit().putBoolean("highlights_seen", true).apply()
                 }
             }
         }
@@ -584,157 +661,159 @@ private fun FolioApp(activity: FragmentActivity) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else {
                 when (activeTab) {
-                    MainTab.PHOTOS -> TimelineTab(
-                        items = visibleMedia,
-                        selectedIds = selectedIds,
-                        imageLoader = imageLoader,
-                        onTap = { idx ->
-                            val item = visibleMedia[idx]
-                            if (selectedIds.isNotEmpty()) {
-                                if (item.id in selectedIds) selectedIds.remove(item.id) else selectedIds.add(item.id)
-                            } else {
-                                viewerItems = visibleMedia
-                                viewerIndex = idx
-                                slideshowActive = false
+                    MainTab.PHOTOS -> Column(modifier = Modifier.fillMaxSize()) {
+                        val collapsed by remember { derivedStateOf { photosGridState.firstVisibleItemIndex > 0 } }
+                        if (selectedIds.isNotEmpty()) {
+                            HeaderBar(
+                                title = "${selectedIds.size} selected",
+                                navigation = {
+                                    IconButton(onClick = { selectedIds.clear() }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
+                                    }
+                                }
+                            ) {
+                                SelectionActions(onHide = { hideSelected() }, onTrash = { trashSelected() })
                             }
-                        },
-                        onLongPress = { item ->
-                            if (item.id in selectedIds) selectedIds.remove(item.id) else selectedIds.add(item.id)
+                        } else {
+                            HeaderBar(title = if (collapsed) "Photos" else "") {
+                                OverflowMenu(
+                                    listOf(
+                                        "Slideshow" to {
+                                            if (visibleMedia.isNotEmpty()) {
+                                                viewerItems = visibleMedia
+                                                viewerIndex = 0
+                                                slideshowActive = true
+                                            }
+                                        },
+                                        "Synology Drive sync" to { utilityScreen = UtilityScreen.SYNC },
+                                        "Refresh" to { reloadAll() }
+                                    )
+                                )
+                            }
                         }
-                    )
-                    MainTab.ALBUMS -> AlbumsTab(
-                        albums = visibleAlbums,
-                        hiddenCount = hiddenMedia.size,
-                        trashCount = trashedMedia.size,
+                        MediaGrid(
+                            items = visibleMedia,
+                            state = photosGridState,
+                            selectedIds = selectedIds,
+                            imageLoader = imageLoader,
+                            onTap = { idx ->
+                                if (selectedIds.isNotEmpty()) {
+                                    toggleSelected(visibleMedia[idx].id)
+                                } else {
+                                    viewerItems = visibleMedia
+                                    viewerIndex = idx
+                                    slideshowActive = false
+                                }
+                            },
+                            onLongPress = { toggleSelected(it.id) },
+                            modifier = Modifier.weight(1f),
+                            title = "Photos"
+                        )
+                    }
+                    MainTab.ALBUMS -> AlbumsScreen(
+                        allPhotos = allPhotosAlbum,
+                        albums = albumCards,
+                        state = albumsGridState,
+                        columns = albumColumns,
                         imageLoader = imageLoader,
+                        menu = listOf(
+                            "Hidden albums (${hiddenMedia.size})" to { openHiddenVault() },
+                            "Recently deleted (${trashedMedia.size})" to { utilityScreen = UtilityScreen.TRASH },
+                            "Synology Drive sync" to { utilityScreen = UtilityScreen.SYNC },
+                            "Refresh" to { reloadAll() }
+                        ),
+                        onNewAlbum = { showNewAlbumDialog = true },
+                        onToggleColumns = {
+                            albumColumns = if (albumColumns == 2) 3 else 2
+                            uiPrefs.edit().putInt("album_columns", albumColumns).apply()
+                        },
+                        onSearch = {
+                            discoverMap = false
+                            focusSearch = true
+                            activeTab = MainTab.DISCOVER
+                        },
                         onOpenAlbum = { openedAlbum = it },
                         onHideAlbum = { album ->
                             HiddenVault.toggleAlbumHidden(context, album.bucketId)
                             hiddenBuckets = HiddenVault.getHiddenBuckets(context)
                             Toast.makeText(context, "Hidden album '${album.name}'", Toast.LENGTH_SHORT).show()
-                        },
-                        onOpenHidden = { openHiddenVault() },
-                        onOpenTrash = { utilityScreen = UtilityScreen.TRASH },
-                        onOpenSync = { utilityScreen = UtilityScreen.SYNC }
+                        }
                     )
-                    MainTab.SEARCH -> AiSearchAndPeopleTab(
-                        items = visibleMedia,
-                        aiIndex = aiIndex,
-                        isIndexing = isIndexingAi,
-                        progressText = aiProgressText,
-                        imageLoader = imageLoader,
-                        onRunIndexing = {
-                            if (!isIndexingAi) {
-                                scope.launch {
-                                    isIndexingAi = true
-                                    aiIndex = AiIndexRepository.indexPhotos(context, visibleMedia) { done, total ->
-                                        aiProgressText = "Analyzing $done / $total photos..."
+                    MainTab.HIGHLIGHTS -> Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        LargeTitle("Highlights", Modifier.padding(start = 24.dp, top = 16.dp, bottom = 8.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            CreateStudioTab(
+                                items = visibleMedia.filter { !it.isVideo },
+                                imageLoader = imageLoader,
+                                onCreatedMedia = { reloadAll() }
+                            )
+                        }
+                    }
+                    MainTab.DISCOVER -> Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                        LargeTitle("Discover", Modifier.padding(start = 24.dp, top = 16.dp, bottom = 8.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = !discoverMap,
+                                onClick = { discoverMap = false },
+                                label = { Text("People & things") }
+                            )
+                            FilterChip(
+                                selected = discoverMap,
+                                onClick = {
+                                    discoverMap = true
+                                    focusSearch = false
+                                },
+                                label = { Text("Places") }
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f).clipToBounds()) {
+                            if (discoverMap) {
+                                MapTab(
+                                    items = visibleMedia,
+                                    imageLoader = imageLoader,
+                                    onOpenItem = { item ->
+                                        val idx = visibleMedia.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                        viewerItems = visibleMedia
+                                        viewerIndex = idx
+                                        slideshowActive = false
                                     }
-                                    isIndexingAi = false
-                                    aiProgressText = ""
-                                }
+                                )
+                            } else {
+                                AiSearchAndPeopleTab(
+                                    items = visibleMedia,
+                                    aiIndex = aiIndex,
+                                    isIndexing = isIndexingAi,
+                                    progressText = aiProgressText,
+                                    imageLoader = imageLoader,
+                                    autoFocus = focusSearch,
+                                    onRunIndexing = {
+                                        if (!isIndexingAi) {
+                                            scope.launch {
+                                                isIndexingAi = true
+                                                aiIndex = AiIndexRepository.indexPhotos(context, visibleMedia) { done, total ->
+                                                    aiProgressText = "Analyzing $done / $total photos..."
+                                                }
+                                                isIndexingAi = false
+                                                aiProgressText = ""
+                                            }
+                                        }
+                                    },
+                                    onOpenPerson = { openedPerson = it },
+                                    onRenamePerson = { person, newName ->
+                                        AiIndexRepository.renamePerson(context, person.id, newName)
+                                        aiIndex = AiIndexRepository.loadCached(context)
+                                    },
+                                    onOpenItem = { list, idx ->
+                                        viewerItems = list
+                                        viewerIndex = idx
+                                        slideshowActive = false
+                                    }
+                                )
                             }
-                        },
-                        onOpenPerson = { openedPerson = it },
-                        onRenamePerson = { person, newName ->
-                            AiIndexRepository.renamePerson(context, person.id, newName)
-                            aiIndex = AiIndexRepository.loadCached(context)
-                        },
-                        onOpenItem = { list, idx ->
-                            viewerItems = list
-                            viewerIndex = idx
-                            slideshowActive = false
                         }
-                    )
-                    MainTab.MAP -> MapTab(
-                        items = visibleMedia,
-                        imageLoader = imageLoader,
-                        onOpenItem = { item ->
-                            val idx = visibleMedia.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-                            viewerItems = visibleMedia
-                            viewerIndex = idx
-                            slideshowActive = false
-                        }
-                    )
-                    MainTab.CREATE -> CreateStudioTab(
-                        items = visibleMedia.filter { !it.isVideo },
-                        imageLoader = imageLoader,
-                        onCreatedMedia = { reloadAll() }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TimelineTab(
-    items: List<MediaItem>,
-    selectedIds: List<Long>,
-    imageLoader: ImageLoader,
-    onTap: (Int) -> Unit,
-    onLongPress: (MediaItem) -> Unit
-) {
-    if (items.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No photos or videos found", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        return
-    }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
-        contentPadding = PaddingValues(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        items(items.size, key = { items[it].id }) { idx ->
-            val item = items[idx]
-            val selected = item.id in selectedIds
-            Box(
-                modifier = Modifier
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(6.dp))
-                    .combinedClickable(
-                        onClick = { onTap(idx) },
-                        onLongClick = { onLongPress(item) }
-                    )
-            ) {
-                AsyncImage(
-                    model = item.uri,
-                    imageLoader = imageLoader,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (item.isVideo) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(4.dp)
-                            .background(Color(0xAA000000), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            formatDuration(item.durationMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White
-                        )
-                    }
-                }
-                if (selected) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0x55E07A5F))
-                            .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
-                    ) {
-                        Icon(
-                            Icons.Rounded.CheckCircle,
-                            contentDescription = "Selected",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                        )
                     }
                 }
             }
@@ -743,97 +822,37 @@ private fun TimelineTab(
 }
 
 @Composable
-private fun AlbumsTab(
-    albums: List<MediaAlbum>,
-    hiddenCount: Int,
-    trashCount: Int,
-    imageLoader: ImageLoader,
-    onOpenAlbum: (MediaAlbum) -> Unit,
-    onHideAlbum: (MediaAlbum) -> Unit,
-    onOpenHidden: () -> Unit,
-    onOpenTrash: () -> Unit,
-    onOpenSync: () -> Unit
-) {
-    LazyColumn(
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                UtilityCard(
-                    title = "Hidden",
-                    subtitle = "$hiddenCount items",
-                    icon = Icons.Rounded.Lock,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenHidden
-                )
-                UtilityCard(
-                    title = "Trash",
-                    subtitle = "$trashCount items",
-                    icon = Icons.Rounded.Delete,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenTrash
-                )
-                UtilityCard(
-                    title = "Synology",
-                    subtitle = "Drive Sync",
-                    icon = Icons.Rounded.CloudSync,
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenSync
-                )
-            }
-        }
-        item {
-            Text("Albums", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        }
-        items(albums, key = { it.bucketId }) { album ->
-            Card(
-                modifier = Modifier.fillMaxWidth().clickable { onOpenAlbum(album) },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AsyncImage(
-                        model = album.coverUri,
-                        imageLoader = imageLoader,
-                        contentDescription = album.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp))
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(album.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${album.count} items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { onHideAlbum(album) }) {
-                        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide album")
-                    }
-                }
-            }
-        }
+private fun SelectionActions(onHide: () -> Unit, onTrash: () -> Unit) {
+    IconButton(onClick = onHide) {
+        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide selected")
+    }
+    IconButton(onClick = onTrash) {
+        Icon(Icons.Rounded.Delete, contentDescription = "Trash selected")
     }
 }
 
 @Composable
-private fun UtilityCard(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Icon(icon, contentDescription = title, tint = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun NewAlbumDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    val cleaned = name.filterNot { it in "/\\:*?\"<>|" }.trim().trimStart('.')
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New album") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Album name") },
+                singleLine = true
+            )
+        },
+        confirmButton = {
+            Button(enabled = cleaned.isNotEmpty(), onClick = { onCreate(cleaned) }) { Text("Next") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    }
+    )
 }
 
 @Composable
@@ -843,6 +862,7 @@ private fun AiSearchAndPeopleTab(
     isIndexing: Boolean,
     progressText: String,
     imageLoader: ImageLoader,
+    autoFocus: Boolean,
     onRunIndexing: () -> Unit,
     onOpenPerson: (PersonGroup) -> Unit,
     onRenamePerson: (PersonGroup, String) -> Unit,
@@ -851,6 +871,11 @@ private fun AiSearchAndPeopleTab(
     var query by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<PersonGroup?>(null) }
     var renameText by remember { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
+
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) searchFocus.requestFocus()
+    }
 
     val filtered = remember(query, items, aiIndex) {
         AiIndexRepository.search(query, items, aiIndex)
@@ -894,7 +919,8 @@ private fun AiSearchAndPeopleTab(
                 }
             },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+            shape = CircleShape,
+            modifier = Modifier.fillMaxWidth().focusRequester(searchFocus)
         )
 
         Row(
@@ -1284,7 +1310,7 @@ private fun CreateStudioTab(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0x55E07A5F))
+                                .background(Color(0x664D8DFF))
                                 .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
                         ) {
                             Box(
@@ -1362,7 +1388,7 @@ private fun MediaViewerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xDD11161E))
+                    .background(Color(0xDD000000))
                     .padding(vertical = 8.dp, horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
@@ -1745,57 +1771,6 @@ private fun SyncSettingsScreen(onBack: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MediaCollectionDetailScreen(
-    title: String,
-    items: List<MediaItem>,
-    imageLoader: ImageLoader,
-    onBack: () -> Unit,
-    onSlideshow: () -> Unit,
-    onOpenItem: (Int) -> Unit
-) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("$title (${items.size})") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back") }
-                },
-                actions = {
-                    if (items.isNotEmpty()) {
-                        IconButton(onClick = onSlideshow) {
-                            Icon(Icons.Rounded.Slideshow, contentDescription = "Slideshow")
-                        }
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-            modifier = Modifier.fillMaxSize().padding(padding)
-        ) {
-            items(items.size, key = { items[it].id }) { idx ->
-                val item = items[idx]
-                AsyncImage(
-                    model = item.uri,
-                    imageLoader = imageLoader,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onOpenItem(idx) }
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun PinVaultDialog(
     hasExistingPin: Boolean,
@@ -1824,13 +1799,6 @@ private fun PinVaultDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
-}
-
-private fun formatDuration(durationMs: Long): String {
-    val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
-    val min = totalSec / 60
-    val sec = totalSec % 60
-    return String.format(Locale.US, "%d:%02d", min, sec)
 }
 
 private fun formatDate(timeMs: Long): String {
