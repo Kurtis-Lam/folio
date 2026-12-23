@@ -2,12 +2,16 @@ package com.folio
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentUris
+import android.content.Intent
 import android.content.Context
 import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +19,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -49,22 +58,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RotateRight
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -102,9 +98,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -119,11 +112,8 @@ import androidx.fragment.app.FragmentActivity
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
@@ -236,10 +226,18 @@ private fun FolioApp(activity: FragmentActivity) {
 
     var activeTab by remember { mutableStateOf(MainTab.PHOTOS) }
     val pages = remember { mutableStateListOf<Page>() }
-    var viewerItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
-    var viewerIndex by remember { mutableIntStateOf(-1) }
-    var slideshowActive by remember { mutableStateOf(false) }
-    var inAppEditItem by remember { mutableStateOf<MediaItem?>(null) }
+    var viewer by remember { mutableStateOf<ViewerSession?>(null) }
+    var viewerFocus by remember { mutableStateOf<Long?>(null) }
+    var editItem by remember { mutableStateOf<MediaItem?>(null) }
+    var shareItems by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var compareItems by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var createSeed by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var pendingDelete by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var pendingPurge by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var accessRequest by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var awaitingAccess by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var showMoveDialog by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
 
     val selectedIds = remember { mutableStateListOf<Long>() }
@@ -322,13 +320,20 @@ private fun FolioApp(activity: FragmentActivity) {
     val albumSections = remember(visibleMedia) { buildAlbumSections(visibleMedia) }
     val orderedSections = remember(albumSections, albumOrderVersion) { AlbumPrefs.apply(uiPrefs, albumSections) }
 
-    fun open(page: Page) {
+    val mediaById = remember(allMedia) { allMedia.associateBy { it.id } }
+
+    fun exitSelection() {
+        selecting = false
         selectedIds.clear()
+    }
+
+    fun open(page: Page) {
+        exitSelection()
         pages.add(page)
     }
 
     fun back() {
-        selectedIds.clear()
+        exitSelection()
         if (pages.isNotEmpty()) {
             if (pages.removeAt(pages.lastIndex) is Page.Collection) newAlbumName = null
         }
@@ -344,9 +349,15 @@ private fun FolioApp(activity: FragmentActivity) {
 
     fun openViewer(list: List<MediaItem>, index: Int, slideshow: Boolean = false) {
         if (index in list.indices) {
-            viewerItems = list
-            viewerIndex = index
-            slideshowActive = slideshow
+            viewerFocus = null
+            viewer = ViewerSession(list.map { it.id }, list[index].id, slideshow)
+        }
+    }
+
+    fun openPreview(list: List<MediaItem>, index: Int) {
+        if (index in list.indices) {
+            viewerFocus = null
+            viewer = ViewerSession(list.map { it.id }, list[index].id, preview = true)
         }
     }
 
@@ -354,18 +365,111 @@ private fun FolioApp(activity: FragmentActivity) {
         if (id in selectedIds) selectedIds.remove(id) else selectedIds.add(id)
     }
 
+    fun startSelecting(id: Long) {
+        selecting = true
+        if (id !in selectedIds) selectedIds.add(id)
+    }
+
+    fun selectAll(list: List<MediaItem>) {
+        val all = list.map { it.id }
+        val complete = selectedIds.size == all.size
+        selectedIds.clear()
+        if (!complete) selectedIds.addAll(all)
+    }
+
+    fun selectedMedia(): List<MediaItem> {
+        val ids = selectedIds.toHashSet()
+        return visibleMedia.filter { it.id in ids }
+    }
+
+    fun canManageMedia(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MediaStore.canManageMedia(context)
+
+    fun manageMediaIntent(): Intent =
+        Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${context.packageName}"))
+
+    fun performTrash(items: List<MediaItem>) {
+        launchIntentSender(MediaRepository.createTrashIntentSender(context, items.map { it.uri }, true))
+        exitSelection()
+    }
+
+    fun requestDelete(items: List<MediaItem>) {
+        val batch = items.take(2000)
+        when {
+            batch.isEmpty() -> Unit
+            canManageMedia() -> pendingDelete = batch
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !uiPrefs.getBoolean("asked_manage_media", false) -> accessRequest = batch
+            else -> performTrash(batch)
+        }
+    }
+
+    val manageMediaLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val waiting = awaitingAccess
+        awaitingAccess = null
+        if (waiting != null) {
+            if (canManageMedia()) pendingDelete = waiting else performTrash(waiting)
+        }
+    }
+
+    fun shareSelected() {
+        val chosen = selectedMedia()
+        if (chosen.size > SHARE_LIMIT) {
+            Toast.makeText(context, "You can share up to $SHARE_LIMIT items at once", Toast.LENGTH_SHORT).show()
+        } else if (chosen.isNotEmpty()) {
+            shareItems = chosen
+        }
+    }
+
+    fun compareSelected() {
+        val chosen = selectedMedia()
+        if (chosen.size !in 2..4 || chosen.any { it.isVideo }) {
+            Toast.makeText(context, "Select 2 to 4 photos to compare", Toast.LENGTH_SHORT).show()
+        } else {
+            compareItems = chosen
+        }
+    }
+
+    fun createFromSelected(page: Page) {
+        val photos = selectedMedia().filterNot { it.isVideo }
+        if (photos.size < 2) {
+            Toast.makeText(context, "Select at least 2 photos", Toast.LENGTH_SHORT).show()
+        } else {
+            createSeed = photos.map { it.id }
+            open(page)
+        }
+    }
+
+    fun favouriteSelected() {
+        val uris = selectedMedia().take(2000).map { it.uri }
+        launchIntentSender(MediaRepository.createFavoriteIntentSender(context, uris, true))
+        exitSelection()
+    }
+
+    fun moveSelected(name: String) {
+        val uris = selectedMedia().take(2000).map { it.uri }
+        val sender = MediaRepository.createWriteIntentSender(context, uris) ?: return
+        pendingMove = name to uris
+        writeAccessLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        exitSelection()
+    }
+
+    fun openExternalEditor(item: MediaItem) {
+        when (HuaweiEditorBridge.launchEditor(context, item)) {
+            EditorLaunchResult.UNAVAILABLE ->
+                Toast.makeText(context, "No other editor installed", Toast.LENGTH_SHORT).show()
+            else -> Unit
+        }
+    }
+
     fun hideSelected() {
         val chosen = visibleMedia.filter { it.id in selectedIds }
         chosen.forEach { HiddenVault.toggleMediaHidden(context, it.id) }
         hiddenMediaIds = HiddenVault.getHiddenMediaIds(context)
-        selectedIds.clear()
+        exitSelection()
         Toast.makeText(context, "Moved ${chosen.size} item(s) to Hidden items", Toast.LENGTH_SHORT).show()
-    }
-
-    fun trashSelected() {
-        val chosen = visibleMedia.filter { it.id in selectedIds }
-        launchIntentSender(MediaRepository.createTrashIntentSender(context, chosen.map { it.uri }, true))
-        selectedIds.clear()
     }
 
     fun hideAlbum(album: MediaAlbum) {
@@ -417,18 +521,8 @@ private fun FolioApp(activity: FragmentActivity) {
         }
     }
 
-    BackHandler(
-        enabled = inAppEditItem != null || viewerIndex >= 0 || pages.isNotEmpty() || selectedIds.isNotEmpty()
-    ) {
-        when {
-            inAppEditItem != null -> inAppEditItem = null
-            viewerIndex >= 0 -> {
-                viewerIndex = -1
-                slideshowActive = false
-            }
-            selectedIds.isNotEmpty() && newAlbumName == null -> selectedIds.clear()
-            else -> back()
-        }
+    BackHandler(enabled = pages.isNotEmpty() || selecting) {
+        if (selecting && newAlbumName == null) exitSelection() else back()
     }
 
     if (showNewAlbumDialog) {
@@ -440,6 +534,7 @@ private fun FolioApp(activity: FragmentActivity) {
                 showNewAlbumDialog = false
                 newAlbumName = name
                 openCollection("All photos", albumId = ALL_PHOTOS_ALBUM_ID)
+                selecting = true
             }
         )
     }
@@ -481,79 +576,6 @@ private fun FolioApp(activity: FragmentActivity) {
         return
     }
 
-    // Full-screen in-app editor overlay
-    val editTarget = inAppEditItem
-    if (editTarget != null) {
-        InAppEditorScreen(
-            item = editTarget,
-            imageLoader = imageLoader,
-            onClose = { inAppEditItem = null },
-            onSaved = {
-                inAppEditItem = null
-                Toast.makeText(context, "Saved edited photo to Folio/Edited", Toast.LENGTH_SHORT).show()
-                reloadAll()
-            }
-        )
-        return
-    }
-
-    // Full-screen viewer / slideshow overlay
-    if (viewerIndex in viewerItems.indices) {
-        MediaViewerScreen(
-            items = viewerItems,
-            initialIndex = viewerIndex,
-            slideshowInitiallyActive = slideshowActive,
-            imageLoader = imageLoader,
-            hiddenMediaIds = hiddenMediaIds,
-            favouriteIds = allMedia.filter { it.isFavorite }.map { it.id }.toSet(),
-            onToggleFavourite = { item, favourite ->
-                launchIntentSender(MediaRepository.createFavoriteIntentSender(context, listOf(item.uri), favourite))
-            },
-            onClose = {
-                viewerIndex = -1
-                slideshowActive = false
-            },
-            onEditHuawei = { item ->
-                val result = HuaweiEditorBridge.launchEditor(context, item)
-                when (result) {
-                    EditorLaunchResult.LAUNCHED_HUAWEI_EDITOR ->
-                        Toast.makeText(context, "Opened Huawei Editor", Toast.LENGTH_SHORT).show()
-                    EditorLaunchResult.LAUNCHED_SYSTEM_EDITOR ->
-                        Toast.makeText(context, "Opened System Editor", Toast.LENGTH_SHORT).show()
-                    EditorLaunchResult.UNAVAILABLE -> {
-                        if (!item.isVideo) {
-                            inAppEditItem = item
-                        } else {
-                            Toast.makeText(context, "No video editor installed", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            },
-            onEditInApp = { item ->
-                if (!item.isVideo) {
-                    inAppEditItem = item
-                } else {
-                    Toast.makeText(context, "Use Huawei/System Editor for video editing", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onToggleHide = { item ->
-                val nowHidden = HiddenVault.toggleMediaHidden(context, item.id)
-                hiddenMediaIds = HiddenVault.getHiddenMediaIds(context)
-                Toast.makeText(
-                    context,
-                    if (nowHidden) "Moved to Hidden items" else "Unhidden",
-                    Toast.LENGTH_SHORT
-                ).show()
-                viewerIndex = -1
-            },
-            onTrash = { item ->
-                launchIntentSender(MediaRepository.createTrashIntentSender(context, listOf(item.uri), true))
-                viewerIndex = -1
-            }
-        )
-        return
-    }
-
     val settingsEntry: Pair<String, () -> Unit> = "Settings" to { open(Page.Settings) }
     val aboutEntry: Pair<String, () -> Unit> = "About" to { open(Page.About) }
     val openSearch = {
@@ -561,14 +583,45 @@ private fun FolioApp(activity: FragmentActivity) {
         open(Page.Search)
     }
 
+    val selectionBar: @Composable () -> Unit = {
+        val any = selectedIds.isNotEmpty()
+        ActionBar(
+            listOf(
+                BarAction(Glyph.SHARE, "Share", enabled = any, onClick = { shareSelected() }),
+                BarAction(Glyph.COMPARE, "Compare", enabled = any, onClick = { compareSelected() }),
+                BarAction(
+                    Glyph.CREATE,
+                    "Create",
+                    enabled = any,
+                    menu = listOf(
+                        "Collage" to { createFromSelected(Page.Collage) },
+                        "Story" to { createFromSelected(Page.Story) }
+                    )
+                ),
+                BarAction(Glyph.TRASH, "Delete", enabled = any, onClick = { requestDelete(selectedMedia()) }),
+                BarAction(
+                    Glyph.MORE,
+                    "More",
+                    enabled = any,
+                    menu = listOf(
+                        "Add to favourites" to { favouriteSelected() },
+                        "Move to album" to { showMoveDialog = true },
+                        "Hide" to { hideSelected() }
+                    )
+                )
+            )
+        )
+    }
+
     val home: @Composable () -> Unit = {
         Scaffold(
             containerColor = Color.Black,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                FolioBottomBar(selected = activeTab) { tab ->
-                    if (tab != activeTab) selectedIds.clear()
-                    activeTab = tab
+                if (selecting) {
+                    selectionBar()
+                } else {
+                    FolioBottomBar(selected = activeTab) { tab -> activeTab = tab }
                 }
             }
         ) { padding ->
@@ -579,17 +632,8 @@ private fun FolioApp(activity: FragmentActivity) {
                     when (activeTab) {
                         MainTab.PHOTOS -> Column(modifier = Modifier.fillMaxSize()) {
                             val collapsed by remember { derivedStateOf { photosGridState.firstVisibleItemIndex > 0 } }
-                            if (selectedIds.isNotEmpty()) {
-                                HeaderBar(
-                                    title = "${selectedIds.size} selected",
-                                    navigation = {
-                                        IconButton(onClick = { selectedIds.clear() }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
-                                        }
-                                    }
-                                ) {
-                                    SelectionActions(onHide = { hideSelected() }, onTrash = { trashSelected() })
-                                }
+                            if (selecting) {
+                                SelectionHeader(selectedIds.size, { exitSelection() }, { selectAll(visibleMedia) })
                             } else {
                                 HeaderBar(title = if (collapsed) "Photos" else "", titleSize = 26.sp) {
                                     HeaderAction(Glyph.PIN, "Map") { open(Page.Places) }
@@ -609,11 +653,13 @@ private fun FolioApp(activity: FragmentActivity) {
                                 imageLoader = imageLoader,
                                 onSearch = openSearch,
                                 onTap = { idx ->
-                                    if (selectedIds.isNotEmpty()) toggleSelected(visibleMedia[idx].id)
+                                    if (selecting) toggleSelected(visibleMedia[idx].id)
                                     else openViewer(visibleMedia, idx)
                                 },
-                                onLongPress = { toggleSelected(it.id) },
-                                modifier = Modifier.weight(1f)
+                                onLongPress = { startSelecting(it.id) },
+                                modifier = Modifier.weight(1f),
+                                selecting = selecting,
+                                onExpand = { openPreview(visibleMedia, it) }
                             )
                         }
                         MainTab.ALBUMS -> AlbumsScreen(
@@ -655,9 +701,15 @@ private fun FolioApp(activity: FragmentActivity) {
                             imageLoader = imageLoader,
                             menu = listOf("Scan photos" to { runIndexing() }, settingsEntry, aboutEntry),
                             onSearch = openSearch,
-                            onStory = { open(Page.Story) },
+                            onStory = {
+                                createSeed = emptyList()
+                                open(Page.Story)
+                            },
                             onClip = { launchVideoEditor() },
-                            onCollage = { open(Page.Collage) },
+                            onCollage = {
+                                createSeed = emptyList()
+                                open(Page.Collage)
+                            },
                             onScan = { runIndexing() },
                             onPeople = { open(Page.People) },
                             onPlaces = { open(Page.Places) },
@@ -681,23 +733,17 @@ private fun FolioApp(activity: FragmentActivity) {
         }
         val picking = newAlbumName != null
         Column(modifier = Modifier.fillMaxSize()) {
-            if (picking || selectedIds.isNotEmpty()) {
+            if (picking) {
                 HeaderBar(
-                    title = if (picking && selectedIds.isEmpty()) "Select for $newAlbumName" else "${selectedIds.size} selected",
-                    navigation = {
-                        IconButton(onClick = { if (picking) back() else selectedIds.clear() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancel")
-                        }
-                    }
+                    title = if (selectedIds.isEmpty()) "Select for $newAlbumName" else "${selectedIds.size} selected",
+                    navigation = { HeaderAction(Glyph.CLOSE, "Cancel") { back() } }
                 ) {
-                    if (picking) {
-                        IconButton(enabled = selectedIds.isNotEmpty(), onClick = { moveSelectedToNewAlbum() }) {
-                            Icon(Icons.Rounded.Check, contentDescription = "Move to album")
-                        }
-                    } else {
-                        SelectionActions(onHide = { hideSelected() }, onTrash = { trashSelected() })
+                    if (selectedIds.isNotEmpty()) {
+                        HeaderAction(Glyph.CHECK, "Move to album") { moveSelectedToNewAlbum() }
                     }
                 }
+            } else if (selecting) {
+                SelectionHeader(selectedIds.size, { exitSelection() }, { selectAll(collectionItems) })
             } else {
                 BackHeader(page.title, { back() }) {
                     OverflowMenu(
@@ -714,15 +760,21 @@ private fun FolioApp(activity: FragmentActivity) {
                 selectedIds = selectedIds,
                 imageLoader = imageLoader,
                 onTap = { idx ->
-                    if (picking || selectedIds.isNotEmpty()) toggleSelected(collectionItems[idx].id)
+                    if (selecting) toggleSelected(collectionItems[idx].id)
                     else openViewer(collectionItems, idx)
                 },
-                onLongPress = { toggleSelected(it.id) },
-                modifier = Modifier.weight(1f).navigationBarsPadding()
+                onLongPress = { startSelecting(it.id) },
+                modifier = Modifier.weight(1f).then(
+                    if (selecting && !picking) Modifier else Modifier.navigationBarsPadding()
+                ),
+                selecting = selecting,
+                onExpand = { openPreview(collectionItems, it) }
             )
+            if (selecting && !picking) selectionBar()
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     AnimatedContent(
         targetState = pages.size to (pages.lastOrNull() ?: Page.Home),
         transitionSpec = {
@@ -785,15 +837,27 @@ private fun FolioApp(activity: FragmentActivity) {
                         launchIntentSender(MediaRepository.createTrashIntentSender(context, list.take(2000).map { it.uri }, false))
                     },
                     onDelete = { list ->
-                        launchIntentSender(MediaRepository.createDeleteIntentSender(context, list.take(2000).map { it.uri }))
+                        if (canManageMedia()) {
+                            pendingPurge = list.take(2000)
+                        } else {
+                            launchIntentSender(MediaRepository.createDeleteIntentSender(context, list.take(2000).map { it.uri }))
+                        }
                     }
                 )
                 Page.Settings -> SettingsScreen(
                     onBack = { back() },
-                    entries = listOf(
+                    entries = listOfNotNull(
                         "Synology Drive sync" to { open(Page.Sync) },
                         "Scan photos for people and things" to { runIndexing() },
-                        "Refresh library" to { reloadAll() }
+                        "Refresh library" to { reloadAll() },
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            "Delete without system prompts" to {
+                                runCatching { manageMediaLauncher.launch(manageMediaIntent()) }
+                                Unit
+                            }
+                        } else {
+                            null
+                        }
                     )
                 )
                 Page.Sync -> SyncSettingsScreen(onBack = { back() })
@@ -842,6 +906,7 @@ private fun FolioApp(activity: FragmentActivity) {
                         CreateStudioTab(
                             mode = if (story) 1 else 0,
                             items = visibleMedia.filter { !it.isVideo },
+                            initialPicked = createSeed,
                             imageLoader = imageLoader,
                             onCreatedMedia = { reloadAll() }
                         )
@@ -850,15 +915,143 @@ private fun FolioApp(activity: FragmentActivity) {
             }
         }
     }
-}
 
-@Composable
-private fun SelectionActions(onHide: () -> Unit, onTrash: () -> Unit) {
-    IconButton(onClick = onHide) {
-        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide selected")
+    AnimatedContent(
+        targetState = viewer,
+        contentKey = { it != null },
+        transitionSpec = {
+            ((fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.85f)) togetherWith
+                (fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.9f))).using(null)
+        },
+        modifier = Modifier.fillMaxSize(),
+        label = "viewer"
+    ) { session ->
+        if (session == null) {
+            Box(modifier = Modifier.fillMaxSize())
+        } else {
+            val shown = session.ids.mapNotNull { mediaById[it] }
+            LaunchedEffect(shown.isEmpty()) {
+                if (shown.isEmpty()) viewer = null
+            }
+            ViewerScreen(
+                items = shown,
+                session = session,
+                imageLoader = imageLoader,
+                focusId = viewerFocus,
+                onFocused = { viewerFocus = null },
+                selectedIds = selectedIds,
+                onToggleSelected = { toggleSelected(it) },
+                hiddenMediaIds = hiddenMediaIds,
+                onClose = { viewer = null },
+                onShare = { shareItems = listOf(it) },
+                onToggleFavourite = { item, favourite ->
+                    launchIntentSender(MediaRepository.createFavoriteIntentSender(context, listOf(item.uri), favourite))
+                },
+                onEdit = { item ->
+                    if (item.isVideo) openExternalEditor(item) else editItem = item
+                },
+                onExternalEdit = { openExternalEditor(it) },
+                onDelete = { requestDelete(listOf(it)) },
+                onToggleHide = { item ->
+                    val nowHidden = HiddenVault.toggleMediaHidden(context, item.id)
+                    hiddenMediaIds = HiddenVault.getHiddenMediaIds(context)
+                    Toast.makeText(
+                        context,
+                        if (nowHidden) "Moved to Hidden items" else "Unhidden",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    viewer = null
+                }
+            )
+        }
     }
-    IconButton(onClick = onTrash) {
-        Icon(Icons.Rounded.Delete, contentDescription = "Trash selected")
+
+    compareItems?.let { compared ->
+        BackHandler { compareItems = null }
+        CompareScreen(compared, imageLoader) { compareItems = null }
+    }
+
+    editItem?.let { target ->
+        PhotoEditorScreen(
+            item = target,
+            onClose = { editItem = null },
+            onSaved = { uri, replaced ->
+                editItem = null
+                val newId = ContentUris.parseId(uri)
+                viewer = viewer?.let { session ->
+                    val position = session.ids.indexOf(target.id).coerceAtLeast(0)
+                    session.copy(ids = session.ids.toMutableList().apply { add(position, newId) })
+                }
+                viewerFocus = newId
+                Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
+                reloadAll()
+                if (replaced) {
+                    launchIntentSender(MediaRepository.createTrashIntentSender(context, listOf(target.uri), true))
+                }
+            }
+        )
+    }
+    }
+
+    shareItems?.let { items ->
+        ShareSheet(items, imageLoader) { shareItems = null }
+    }
+
+    pendingDelete?.let { items ->
+        ConfirmSheet(deleteMessage(items), "DELETE", FolioDanger, { pendingDelete = null }) {
+            pendingDelete = null
+            performTrash(items)
+        }
+    }
+
+    pendingPurge?.let { items ->
+        ConfirmSheet(
+            "Permanently delete ${formatCount(items.size)} ${if (items.size == 1) "item" else "items"}?",
+            "DELETE",
+            FolioDanger,
+            { pendingPurge = null }
+        ) {
+            pendingPurge = null
+            launchIntentSender(MediaRepository.createDeleteIntentSender(context, items.map { it.uri }))
+        }
+    }
+
+    accessRequest?.let { items ->
+        FolioSheet({ accessRequest = null }) {
+            Text(
+                "Allow Folio to manage media so you aren't asked a second time when deleting or replacing photos?",
+                color = FolioText,
+                fontSize = 15.sp,
+                modifier = Modifier.padding(8.dp)
+            )
+            SheetButton("ALLOW", FolioBlue, Modifier.fillMaxWidth()) {
+                uiPrefs.edit().putBoolean("asked_manage_media", true).apply()
+                accessRequest = null
+                awaitingAccess = items
+                runCatching { manageMediaLauncher.launch(manageMediaIntent()) }
+                    .onFailure {
+                        awaitingAccess = null
+                        performTrash(items)
+                    }
+            }
+            SheetButton("NOT NOW", FolioBlue, Modifier.fillMaxWidth()) {
+                uiPrefs.edit().putBoolean("asked_manage_media", true).apply()
+                accessRequest = null
+                performTrash(items)
+            }
+        }
+    }
+
+    if (showMoveDialog) {
+        val taken = albumSections.values.flatten().map { it.name }.toSet()
+        NewAlbumDialog(
+            suggestedName = generateSequence(1) { it + 1 }.map { "New album $it" }.first { it !in taken },
+            onDismiss = { showMoveDialog = false },
+            onCreate = { name ->
+                showMoveDialog = false
+                moveSelected(name)
+            }
+        )
     }
 }
 
@@ -976,12 +1169,15 @@ private fun MapTab(
 private fun CreateStudioTab(
     mode: Int,
     items: List<MediaItem>,
+    initialPicked: List<Long>,
     imageLoader: ImageLoader,
     onCreatedMedia: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pickedIds = remember { mutableStateListOf<Long>() }
+    val pickedIds = remember {
+        mutableStateListOf<Long>().apply { addAll(initialPicked.take(if (mode == 0) 6 else 20)) }
+    }
 
     var collageLayout by remember { mutableStateOf(CollageLayout.GRID) }
     var collageAspect by remember { mutableStateOf(CollageAspect.SQUARE) }
@@ -1162,208 +1358,6 @@ private fun CreateStudioTab(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaViewerScreen(
-    items: List<MediaItem>,
-    initialIndex: Int,
-    slideshowInitiallyActive: Boolean,
-    imageLoader: ImageLoader,
-    hiddenMediaIds: Set<Long>,
-    favouriteIds: Set<Long>,
-    onToggleFavourite: (MediaItem, Boolean) -> Unit,
-    onClose: () -> Unit,
-    onEditHuawei: (MediaItem) -> Unit,
-    onEditInApp: (MediaItem) -> Unit,
-    onToggleHide: (MediaItem) -> Unit,
-    onTrash: (MediaItem) -> Unit
-) {
-    val context = LocalContext.current
-    var index by remember { mutableIntStateOf(initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))) }
-    var playingSlideshow by remember { mutableStateOf(slideshowInitiallyActive) }
-    val current = items.getOrNull(index) ?: return
-    val hasHuawei = remember(current.isVideo) { HuaweiEditorBridge.hasHuaweiEditor(context, current.isVideo) }
-
-    LaunchedEffect(playingSlideshow, index) {
-        if (playingSlideshow && items.size > 1) {
-            delay(3000L)
-            index = (index + 1) % items.size
-        }
-    }
-
-    Scaffold(
-        containerColor = Color.Black,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(current.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        Text(formatDate(current.dateTakenMs.takeIf { it > 0 } ?: current.dateAddedSec * 1000L), style = MaterialTheme.typography.labelSmall)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { playingSlideshow = !playingSlideshow }) {
-                        Icon(
-                            if (playingSlideshow) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Slideshow"
-                        )
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xDD000000))
-                    .padding(vertical = 8.dp, horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onEditHuawei(current) }.padding(6.dp)) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Huawei Edit")
-                    Text(if (hasHuawei) "Huawei Edit" else "Edit", style = MaterialTheme.typography.labelSmall)
-                }
-                if (!current.isVideo) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onEditInApp(current) }.padding(6.dp)) {
-                        Icon(Icons.Rounded.Tune, contentDescription = "Adjust")
-                        Text("Adjust", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                val isFavourite = current.id in favouriteIds
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleFavourite(current, !isFavourite) }.padding(6.dp)) {
-                    Icon(if (isFavourite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, contentDescription = "Favourite")
-                    Text("Favourite", style = MaterialTheme.typography.labelSmall)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleHide(current) }.padding(6.dp)) {
-                    val isHidden = current.id in hiddenMediaIds
-                    Icon(if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = "Hide")
-                    Text(if (isHidden) "Unhide" else "Hide", style = MaterialTheme.typography.labelSmall)
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onTrash(current) }.padding(6.dp)) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Trash")
-                    Text("Trash", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-            AsyncImage(
-                model = current.uri,
-                imageLoader = imageLoader,
-                contentDescription = current.name,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (items.size > 1) {
-                IconButton(
-                    onClick = { index = if (index > 0) index - 1 else items.lastIndex },
-                    modifier = Modifier.align(Alignment.CenterStart).background(Color(0x66000000), CircleShape)
-                ) {
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Previous", tint = Color.White)
-                }
-                IconButton(
-                    onClick = { index = (index + 1) % items.size },
-                    modifier = Modifier.align(Alignment.CenterEnd).background(Color(0x66000000), CircleShape)
-                ) {
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Next", tint = Color.White)
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun InAppEditorScreen(
-    item: MediaItem,
-    imageLoader: ImageLoader,
-    onClose: () -> Unit,
-    onSaved: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var adj by remember { mutableStateOf(PhotoAdjustments()) }
-    var saving by remember { mutableStateOf(false) }
-
-    val composeMatrix = remember(adj) {
-        val androidCm = InAppPhotoEditor.buildColorMatrix(adj)
-        ColorMatrix(androidCm.array)
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Adjust Photo") },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cancel")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { adj = adj.copy(rotationDegrees = (adj.rotationDegrees + 90) % 360) }) {
-                        Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate 90°")
-                    }
-                    TextButton(
-                        enabled = !saving,
-                        onClick = {
-                            scope.launch {
-                                saving = true
-                                val res = InAppPhotoEditor.saveEditedCopy(context, item, adj)
-                                saving = false
-                                if (res.isSuccess) onSaved()
-                                else Toast.makeText(context, "Save failed: ${res.exceptionOrNull()?.message}", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    ) { Text(if (saving) "Saving..." else "Save Copy") }
-                }
-            )
-        }
-    ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = item.uri,
-                    imageLoader = imageLoader,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Fit,
-                    colorFilter = ColorFilter.colorMatrix(composeMatrix),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { rotationZ = adj.rotationDegrees.toFloat() }
-                )
-            }
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(FilterPreset.entries) { preset ->
-                        FilterChip(
-                            selected = adj.preset == preset,
-                            onClick = { adj = adj.copy(preset = preset) },
-                            label = { Text(preset.label) }
-                        )
-                    }
-                }
-                Text("Brightness", style = MaterialTheme.typography.labelSmall)
-                Slider(value = adj.brightness, onValueChange = { adj = adj.copy(brightness = it) }, valueRange = -80f..80f)
-                Text("Contrast", style = MaterialTheme.typography.labelSmall)
-                Slider(value = adj.contrast, onValueChange = { adj = adj.copy(contrast = it) }, valueRange = 0.6f..1.6f)
-                Text("Saturation", style = MaterialTheme.typography.labelSmall)
-                Slider(value = adj.saturation, onValueChange = { adj = adj.copy(saturation = it) }, valueRange = 0f..2f)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 private fun SyncSettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1494,9 +1488,4 @@ private fun PinVaultDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
-}
-
-private fun formatDate(timeMs: Long): String {
-    if (timeMs <= 0L) return ""
-    return SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(timeMs))
 }
