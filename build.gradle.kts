@@ -60,5 +60,7 @@ dependencies {
     implementation("io.coil-kt:coil-video:2.7.0")
     implementation("com.google.mlkit:image-labeling:17.0.9")
     implementation("com.google.mlkit:face-detection:16.1.7")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("androidx.print:print:1.0.0")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 }
