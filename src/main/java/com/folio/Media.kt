@@ -29,8 +29,13 @@ data class MediaItem(
     val height: Int = 0,
     val isTrashed: Boolean = false,
     val latitude: Double? = null,
-    val longitude: Double? = null
-)
+    val longitude: Double? = null,
+    val relativePath: String = "",
+    val isFavorite: Boolean = false,
+    val expiresSec: Long = 0L
+) {
+    val timeMs: Long get() = if (dateTakenMs > 0L) dateTakenMs else dateAddedSec * 1000L
+}
 
 data class MediaAlbum(
     val bucketId: String,
@@ -57,7 +62,7 @@ object MediaRepository {
             isVideo = true,
             trashedOnly = false
         )
-        items.sortedByDescending { maxOf(it.dateTakenMs, it.dateAddedSec * 1000L) }
+        items.sortedByDescending { it.timeMs }
     }
 
     suspend fun loadTrashed(context: Context): List<MediaItem> = withContext(Dispatchers.IO) {
@@ -75,7 +80,7 @@ object MediaRepository {
             isVideo = true,
             trashedOnly = true
         )
-        items.sortedByDescending { maxOf(it.dateTakenMs, it.dateAddedSec * 1000L) }
+        items.sortedByDescending { it.timeMs }
     }
 
     fun groupAlbums(items: List<MediaItem>): List<MediaAlbum> {
@@ -167,6 +172,11 @@ object MediaRepository {
         }
     }
 
+    fun createFavoriteIntentSender(context: Context, uris: List<Uri>, favorite: Boolean): IntentSender? {
+        if (uris.isEmpty()) return null
+        return MediaStore.createFavoriteRequest(context.contentResolver, uris, favorite).intentSender
+    }
+
     private fun queryCollection(
         resolver: ContentResolver,
         collection: Uri,
@@ -186,6 +196,9 @@ object MediaRepository {
             add(MediaStore.MediaColumns.WIDTH)
             add(MediaStore.MediaColumns.HEIGHT)
             add(MediaStore.MediaColumns.IS_TRASHED)
+            add(MediaStore.MediaColumns.IS_FAVORITE)
+            add(MediaStore.MediaColumns.RELATIVE_PATH)
+            add(MediaStore.MediaColumns.DATE_EXPIRES)
             if (isVideo) {
                 add(MediaStore.Video.VideoColumns.DURATION)
             }
@@ -219,6 +232,9 @@ object MediaRepository {
                 val widthCol = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
                 val heightCol = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
                 val trashedCol = cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
+                val favoriteCol = cursor.getColumnIndex(MediaStore.MediaColumns.IS_FAVORITE)
+                val pathCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                val expiresCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_EXPIRES)
                 val durationCol = if (isVideo) cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION) else -1
 
                 while (cursor.moveToNext()) {
@@ -250,7 +266,10 @@ object MediaRepository {
                         durationMs = duration,
                         width = width,
                         height = height,
-                        isTrashed = trashed
+                        isTrashed = trashed,
+                        relativePath = if (pathCol >= 0) cursor.getString(pathCol) ?: "" else "",
+                        isFavorite = favoriteCol >= 0 && cursor.getInt(favoriteCol) == 1,
+                        expiresSec = if (expiresCol >= 0) cursor.getLong(expiresCol) else 0L
                     )
                 }
             }
