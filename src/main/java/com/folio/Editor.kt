@@ -36,6 +36,8 @@ enum class EditorLaunchResult {
 }
 
 object HuaweiEditorBridge {
+    const val PETAL_CLIP_PACKAGE = "com.huawei.videoeditor"
+
     private val huaweiPhotoEditorPackages = listOf(
         "com.huawei.photos",
         "com.android.gallery3d",
@@ -43,7 +45,7 @@ object HuaweiEditorBridge {
     )
 
     private val huaweiVideoEditorPackages = listOf(
-        "com.huawei.videoeditor",
+        PETAL_CLIP_PACKAGE,
         "com.huawei.photos",
         "com.android.gallery3d"
     )
@@ -60,6 +62,59 @@ object HuaweiEditorBridge {
             if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
                 return true
             }
+        }
+        return false
+    }
+
+    fun launchHuaweiPhotoEditor(context: Context, item: MediaItem): Boolean {
+        val pm = context.packageManager
+        for (pkg in huaweiPhotoEditorPackages) {
+            val intent = Intent(Intent.ACTION_EDIT).apply {
+                setDataAndType(item.uri, item.mimeType)
+                setPackage(pkg)
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                )
+            }
+            if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                return try {
+                    context.startActivity(intent)
+                    true
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+        }
+        return false
+    }
+
+    fun launchPetalClip(context: Context, item: MediaItem): Boolean {
+        val pm = context.packageManager
+        val editIntent = Intent(Intent.ACTION_EDIT).apply {
+            setDataAndType(item.uri, item.mimeType)
+            setPackage(PETAL_CLIP_PACKAGE)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+            )
+        }
+        if (pm.resolveActivity(editIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+            if (runCatching { context.startActivity(editIntent) }.isSuccess) return true
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = item.mimeType
+            putExtra(Intent.EXTRA_STREAM, item.uri)
+            setPackage(PETAL_CLIP_PACKAGE)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+            )
+        }
+        if (pm.resolveActivity(sendIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+            if (runCatching { context.startActivity(sendIntent) }.isSuccess) return true
         }
         return false
     }

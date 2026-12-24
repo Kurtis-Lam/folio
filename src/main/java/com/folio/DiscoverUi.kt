@@ -119,6 +119,10 @@ internal fun DiscoverScreen(
         val visible = media.mapTo(HashSet()) { it.id }
         aiIndex.people.filter { person -> person.mediaIds.any { it in visible } }
     }
+    LaunchedEffect(media) {
+        val hasUnscanned = media.any { !it.isVideo && it.id !in aiIndex.scannedIds }
+        if (hasUnscanned && scanStatus == null) onScan()
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         HeaderBar(title = "Discover", titleSize = 26.sp) { OverflowMenu(menu) }
         LazyColumn(state = state, modifier = Modifier.weight(1f)) {

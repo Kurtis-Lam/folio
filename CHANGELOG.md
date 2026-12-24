@@ -5,6 +5,20 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-24
+
+### Added
+- In-app video playback in the viewer with play/pause, seek bar, mute toggle, and automatic pause on swipe or background.
+- Persistent face and scan caching so Discover scans all photos incrementally without re-scanning already indexed images.
+
+### Changed
+- Discover now automatically scans all photos in the library for people (previously capped at 120 photos and manual trigger only).
+- Tapping **Edit** on a photo opens Huawei's built-in photo editor when installed, falling back to Folio's editor (also available under **More → Edit in Folio**).
+- Tapping **Edit** on a video launches **Petal Clip** (`com.huawei.videoeditor`).
+
+### Removed
+- **Highlights** tab and `HighlightsUi.kt` (navigation now has Photos, Albums, and Discover).
+
 ## [1.4.0] - 2026-12-23
 
 ### Added

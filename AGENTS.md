@@ -29,7 +29,7 @@ Before finishing **any** code or feature change to this repository, you **MUST**
 - **Tech Stack**: Kotlin 2.0, Jetpack Compose (Material 3), Android Gradle Plugin 8.7.3, minSdk 30, targetSdk 35, JDK 17.
 - **Key Source Files** (`src/main/java/com/folio/`):
   - `MainActivity.kt` — Navigation shell, delete/share/edit flows and the Map, Create Collage/Movie and Sync Settings screens.
-  - `GalleryUi.kt`, `PhotosUi.kt`, `AlbumsUi.kt`, `HighlightsUi.kt`, `DiscoverUi.kt`, `LibraryUi.kt` — Shared components and the Photos, Albums, Highlights, Discover, Hidden items, Recently deleted, Settings and About screens.
+  - `GalleryUi.kt`, `PhotosUi.kt`, `AlbumsUi.kt`, `DiscoverUi.kt`, `LibraryUi.kt` — Shared components and the Photos, Albums, Discover, Hidden items, Recently deleted, Settings and About screens.
   - `ViewerUi.kt`, `SelectionUi.kt`, `ShareUi.kt`, `EditorUi.kt` — Photo viewer and slideshow, selection bar and bottom sheets, share sheet, and photo editor.
   - `Places.kt` — Cached reverse geocoding of photo locations.
   - `Media.kt` — `MediaStore` loader for photos, videos, albums, trash, and EXIF GPS metadata.

@@ -3,8 +3,12 @@ package com.folio
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
 import android.net.Uri
 import android.text.format.Formatter
+import android.view.Surface as AndroidSurface
+import android.view.TextureView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
@@ -15,16 +19,19 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
@@ -34,15 +41,28 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,11 +75,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import com.google.android.gms.tasks.Tasks
@@ -173,6 +197,7 @@ internal fun ViewerScreen(
     onShare: (MediaItem) -> Unit,
     onToggleFavourite: (MediaItem, Boolean) -> Unit,
     onEdit: (MediaItem) -> Unit,
+    onInAppEdit: (MediaItem) -> Unit,
     onExternalEdit: (MediaItem) -> Unit,
     onDelete: (MediaItem) -> Unit,
     onToggleHide: (MediaItem) -> Unit
@@ -186,6 +211,12 @@ internal fun ViewerScreen(
     var showInfo by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf(false) }
     val dismissedText = remember { mutableStateListOf<Long>() }
+    var playingVideoId by remember { mutableStateOf<Long?>(null) }
+    var videoPaused by remember { mutableStateOf(false) }
+    var videoMuted by remember { mutableStateOf(false) }
+    var videoPosMs by remember { mutableLongStateOf(0L) }
+    var videoDurationMs by remember { mutableLongStateOf(0L) }
+    var seekRequestMs by remember { mutableStateOf<Long?>(null) }
 
     BackHandler { onClose() }
     BackHandler(enabled = showInfo) { showInfo = false }
@@ -197,14 +228,22 @@ internal fun ViewerScreen(
             onFocused()
         }
     }
-    LaunchedEffect(playing, pager.currentPage, items.size) {
-        if (playing && items.size > 1) {
+    val current = items.getOrNull(pager.currentPage.coerceAtMost(items.lastIndex)) ?: return
+    LaunchedEffect(current.id) {
+        if (playingVideoId != null && playingVideoId != current.id) {
+            playingVideoId = null
+            videoPaused = false
+            videoPosMs = 0L
+            videoDurationMs = 0L
+            seekRequestMs = null
+        }
+    }
+    LaunchedEffect(playing, pager.currentPage, items.size, playingVideoId) {
+        if (playing && items.size > 1 && playingVideoId != current.id) {
             delay(3000L)
             pager.animateScrollToPage((pager.currentPage + 1) % items.size)
         }
     }
-
-    val current = items.getOrNull(pager.currentPage.coerceAtMost(items.lastIndex)) ?: return
     val place by produceState<PlaceName?>(null, current.id) {
         value = null
         value = PlaceRepository.placeFor(context, current)
@@ -244,21 +283,79 @@ internal fun ViewerScreen(
                     },
                     contentAlignment = Alignment.Center
                 ) {
-                    AsyncImage(
-                        model = item.uri,
-                        imageLoader = imageLoader,
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (item.isVideo) {
-                        Text(
-                            formatDuration(item.durationMs),
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            modifier = Modifier.clip(CircleShape).background(Color(0x99000000))
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                    val isPlayingThisVideo = item.isVideo && playingVideoId == item.id && page == pager.currentPage
+                    if (isPlayingThisVideo) {
+                        VideoPlayerSurface(
+                            uri = item.uri,
+                            initialAspect = if (item.width > 0 && item.height > 0) item.width.toFloat() / item.height else 16f / 9f,
+                            paused = videoPaused,
+                            muted = videoMuted,
+                            seekToMs = seekRequestMs,
+                            onSeekConsumed = { seekRequestMs = null },
+                            onProgress = { pos, dur ->
+                                videoPosMs = pos
+                                if (dur > 0L) videoDurationMs = dur
+                            },
+                            onPauseChanged = { videoPaused = it },
+                            onComplete = {
+                                playingVideoId = null
+                                videoPaused = false
+                                videoPosMs = 0L
+                                chrome = true
+                            },
+                            onError = {
+                                Toast.makeText(context, "Can't play this video", Toast.LENGTH_SHORT).show()
+                                playingVideoId = null
+                                videoPaused = false
+                                chrome = true
+                            }
                         )
+                    } else {
+                        AsyncImage(
+                            model = item.uri,
+                            imageLoader = imageLoader,
+                            contentDescription = item.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (item.isVideo) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x99000000))
+                                        .clickable {
+                                            playing = false
+                                            playingVideoId = item.id
+                                            videoPaused = false
+                                            videoPosMs = 0L
+                                            videoDurationMs = item.durationMs
+                                            chrome = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                }
+                                Text(
+                                    formatDuration(item.durationMs),
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0x99000000))
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -333,20 +430,55 @@ internal fun ViewerScreen(
                                 )
                             }
                         }
+                        if (current.isVideo && playingVideoId == current.id) {
+                            val totalMs = videoDurationMs.coerceAtLeast(current.durationMs).coerceAtLeast(1L)
+                            VideoControlBar(
+                                positionMs = videoPosMs.coerceIn(0L, totalMs),
+                                durationMs = totalMs,
+                                paused = videoPaused,
+                                muted = videoMuted,
+                                onTogglePause = { videoPaused = !videoPaused },
+                                onToggleMute = { videoMuted = !videoMuted },
+                                onSeek = { target ->
+                                    videoPosMs = target
+                                    seekRequestMs = target
+                                }
+                            )
+                        }
                         ViewerActions(
                             item = current,
                             hidden = current.id in hiddenMediaIds,
-                            onShare = { onShare(current) },
+                            onShare = {
+                                videoPaused = true
+                                onShare(current)
+                            },
                             onToggleFavourite = { onToggleFavourite(current, !current.isFavorite) },
-                            onEdit = { onEdit(current) },
-                            onDelete = { onDelete(current) },
+                            onEdit = {
+                                videoPaused = true
+                                onEdit(current)
+                            },
+                            onDelete = {
+                                videoPaused = true
+                                onDelete(current)
+                            },
                             onSlideshow = {
+                                playingVideoId = null
                                 showInfo = false
                                 chrome = false
                                 playing = true
                             },
-                            onToggleHide = { onToggleHide(current) },
-                            onExternalEdit = { onExternalEdit(current) }
+                            onToggleHide = {
+                                videoPaused = true
+                                onToggleHide(current)
+                            },
+                            onInAppEdit = {
+                                videoPaused = true
+                                onInAppEdit(current)
+                            },
+                            onExternalEdit = {
+                                videoPaused = true
+                                onExternalEdit(current)
+                            }
                         )
                     }
                 }
@@ -384,6 +516,7 @@ private fun ViewerActions(
     onDelete: () -> Unit,
     onSlideshow: () -> Unit,
     onToggleHide: () -> Unit,
+    onInAppEdit: () -> Unit,
     onExternalEdit: () -> Unit
 ) {
     val burst = remember { Animatable(1f) }
@@ -437,11 +570,12 @@ private fun ViewerActions(
             BarAction(
                 Glyph.MORE,
                 "More",
-                menu = listOf(
-                    "Slideshow" to onSlideshow,
-                    (if (hidden) "Unhide" else "Hide") to onToggleHide,
-                    "Open in another editor" to onExternalEdit
-                )
+                menu = buildList {
+                    add("Slideshow" to onSlideshow)
+                    add((if (hidden) "Unhide" else "Hide") to onToggleHide)
+                    if (!item.isVideo) add("Edit in Folio" to onInAppEdit)
+                    add("Open in another editor" to onExternalEdit)
+                }
             )
         )
     )
@@ -498,5 +632,208 @@ private fun InfoPanel(item: MediaItem, info: PhotoInfo?) {
             )
             details.forEach { Text(it, color = FolioText, fontSize = 13.sp) }
         }
+    }
+}
+
+@Composable
+private fun VideoControlBar(
+    positionMs: Long,
+    durationMs: Long,
+    paused: Boolean,
+    muted: Boolean,
+    onTogglePause: () -> Unit,
+    onToggleMute: () -> Unit,
+    onSeek: (Long) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xD91A1A1A))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onTogglePause, modifier = Modifier.size(36.dp)) {
+            Icon(
+                if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                contentDescription = if (paused) "Play" else "Pause",
+                tint = FolioText
+            )
+        }
+        Text(formatDuration(positionMs), color = FolioText, fontSize = 12.sp)
+        Slider(
+            value = positionMs.toFloat(),
+            valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+            onValueChange = { onSeek(it.toLong()) },
+            colors = SliderDefaults.colors(
+                thumbColor = FolioBlue,
+                activeTrackColor = FolioBlue,
+                inactiveTrackColor = Color(0x55FFFFFF)
+            ),
+            modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
+        )
+        Text(formatDuration(durationMs), color = FolioSubtle, fontSize = 12.sp)
+        IconButton(onClick = onToggleMute, modifier = Modifier.size(36.dp)) {
+            Icon(
+                if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                contentDescription = if (muted) "Unmute" else "Mute",
+                tint = FolioText
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoPlayerSurface(
+    uri: Uri,
+    initialAspect: Float,
+    paused: Boolean,
+    muted: Boolean,
+    seekToMs: Long?,
+    onSeekConsumed: () -> Unit,
+    onProgress: (Long, Long) -> Unit,
+    onPauseChanged: (Boolean) -> Unit,
+    onComplete: () -> Unit,
+    onError: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestPaused by rememberUpdatedState(paused)
+    val latestMuted by rememberUpdatedState(muted)
+    val latestOnComplete by rememberUpdatedState(onComplete)
+    val latestOnError by rememberUpdatedState(onError)
+    val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnPauseChanged by rememberUpdatedState(onPauseChanged)
+
+    var aspect by remember(uri) { mutableFloatStateOf(initialAspect.coerceIn(0.25f, 4f)) }
+    var playerRef by remember(uri) { mutableStateOf<MediaPlayer?>(null) }
+    var prepared by remember(uri) { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                playerRef?.let { mp ->
+                    runCatching {
+                        if (mp.isPlaying) {
+                            mp.pause()
+                            latestOnPauseChanged(true)
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(playerRef, prepared, paused) {
+        val mp = playerRef ?: return@LaunchedEffect
+        if (!prepared) return@LaunchedEffect
+        runCatching {
+            if (paused) {
+                if (mp.isPlaying) mp.pause()
+            } else {
+                if (!mp.isPlaying) mp.start()
+            }
+        }
+    }
+
+    LaunchedEffect(playerRef, prepared, muted) {
+        val mp = playerRef ?: return@LaunchedEffect
+        if (!prepared) return@LaunchedEffect
+        val vol = if (muted) 0f else 1f
+        runCatching { mp.setVolume(vol, vol) }
+    }
+
+    LaunchedEffect(playerRef, prepared, seekToMs) {
+        val target = seekToMs ?: return@LaunchedEffect
+        val mp = playerRef ?: return@LaunchedEffect
+        if (!prepared) return@LaunchedEffect
+        runCatching { mp.seekTo(target.toInt()) }
+        onSeekConsumed()
+    }
+
+    LaunchedEffect(playerRef, prepared) {
+        val mp = playerRef ?: return@LaunchedEffect
+        if (!prepared) return@LaunchedEffect
+        while (true) {
+            runCatching {
+                latestOnProgress(mp.currentPosition.toLong(), mp.duration.toLong())
+            }
+            delay(250L)
+        }
+    }
+
+    DisposableEffect(uri) {
+        onDispose {
+            prepared = false
+            playerRef?.let { mp ->
+                runCatching {
+                    mp.stop()
+                }
+                runCatching {
+                    mp.release()
+                }
+            }
+            playerRef = null
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        AndroidView(
+            modifier = Modifier.aspectRatio(aspect),
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        private var surface: AndroidSurface? = null
+
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                            val s = AndroidSurface(st)
+                            surface = s
+                            val mp = MediaPlayer()
+                            playerRef = mp
+                            runCatching {
+                                mp.setDataSource(context, uri)
+                                mp.setSurface(s)
+                                mp.setOnVideoSizeChangedListener { _, w, h ->
+                                    if (w > 0 && h > 0) aspect = (w.toFloat() / h).coerceIn(0.25f, 4f)
+                                }
+                                mp.setOnPreparedListener { ready ->
+                                    prepared = true
+                                    val vol = if (latestMuted) 0f else 1f
+                                    ready.setVolume(vol, vol)
+                                    latestOnProgress(0L, ready.duration.toLong())
+                                    if (!latestPaused) ready.start()
+                                }
+                                mp.setOnCompletionListener { latestOnComplete() }
+                                mp.setOnErrorListener { _, _, _ ->
+                                    latestOnError()
+                                    true
+                                }
+                                mp.prepareAsync()
+                            }.onFailure {
+                                latestOnError()
+                            }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) = Unit
+
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            prepared = false
+                            playerRef?.let { mp ->
+                                runCatching { mp.release() }
+                            }
+                            playerRef = null
+                            surface?.release()
+                            surface = null
+                            return true
+                        }
+
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                }
+            }
+        )
     }
 }

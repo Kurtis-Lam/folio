@@ -253,7 +253,6 @@ private fun FolioApp(activity: FragmentActivity) {
     val albumsGridState = rememberLazyGridState()
     val otherAlbumsGridState = rememberLazyGridState()
     val sortListState = rememberLazyListState()
-    val highlightsListState = rememberLazyListState()
     val discoverListState = rememberLazyListState()
 
     fun reloadAll() {
@@ -513,11 +512,23 @@ private fun FolioApp(activity: FragmentActivity) {
     }
 
     fun launchVideoEditor() {
-        val intent = context.packageManager.getLaunchIntentForPackage("com.huawei.videoeditor")
+        val intent = context.packageManager.getLaunchIntentForPackage(HuaweiEditorBridge.PETAL_CLIP_PACKAGE)
         if (intent != null) {
             context.startActivity(intent)
         } else {
             Toast.makeText(context, "Petal Clip is not installed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun editMedia(item: MediaItem) {
+        if (item.isVideo) {
+            if (!HuaweiEditorBridge.launchPetalClip(context, item)) {
+                Toast.makeText(context, "Petal Clip is not installed", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            if (!HuaweiEditorBridge.launchHuaweiPhotoEditor(context, item)) {
+                editItem = item
+            }
         }
     }
 
@@ -684,14 +695,6 @@ private fun FolioApp(activity: FragmentActivity) {
                             onHideAlbum = { hideAlbum(it) },
                             onOpenOthers = { open(Page.OtherAlbums) },
                             onOpenTrash = { open(Page.Trash) }
-                        )
-                        MainTab.HIGHLIGHTS -> HighlightsScreen(
-                            media = visibleMedia,
-                            state = highlightsListState,
-                            imageLoader = imageLoader,
-                            menu = listOf(settingsEntry, aboutEntry),
-                            onSearch = openSearch,
-                            onPlay = { openViewer(it, 0, true) }
                         )
                         MainTab.DISCOVER -> DiscoverScreen(
                             media = visibleMedia,
@@ -947,9 +950,8 @@ private fun FolioApp(activity: FragmentActivity) {
                 onToggleFavourite = { item, favourite ->
                     launchIntentSender(MediaRepository.createFavoriteIntentSender(context, listOf(item.uri), favourite))
                 },
-                onEdit = { item ->
-                    if (item.isVideo) openExternalEditor(item) else editItem = item
-                },
+                onEdit = { item -> editMedia(item) },
+                onInAppEdit = { item -> editItem = item },
                 onExternalEdit = { openExternalEditor(it) },
                 onDelete = { requestDelete(listOf(it)) },
                 onToggleHide = { item ->

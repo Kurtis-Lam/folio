@@ -34,7 +34,8 @@ data class PersonGroup(
 data class AiIndexState(
     val labelsByMediaId: Map<Long, List<String>> = emptyMap(),
     val people: List<PersonGroup> = emptyList(),
-    val indexedCount: Int = 0
+    val indexedCount: Int = 0,
+    val scannedIds: Set<Long> = emptySet()
 )
 
 private data class FaceEmbeddingEntry(
@@ -57,6 +58,8 @@ object AiIndexRepository {
     private const val KEY_LABELS = "labels_json"
     private const val KEY_PERSON_NAMES = "person_names_json"
     private const val KEY_PEOPLE = "people_json"
+    private const val KEY_FACE_ENTRIES = "face_entries_json"
+    private const val KEY_SCANNED_IDS = "scanned_ids_json"
 
     fun loadCached(context: Context): AiIndexState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -94,11 +97,37 @@ object AiIndexRepository {
             }
         }
 
+        val scannedIds = mutableSetOf<Long>()
+        runCatching {
+            val arr = JSONArray(prefs.getString(KEY_SCANNED_IDS, "[]") ?: "[]")
+            for (i in 0 until arr.length()) scannedIds.add(arr.getLong(i))
+        }
+
         return AiIndexState(
             labelsByMediaId = labelsMap,
             people = people,
-            indexedCount = labelsMap.size
+            indexedCount = scannedIds.size,
+            scannedIds = scannedIds
         )
+    }
+
+    private fun loadCachedFaceEntries(context: Context): MutableList<FaceEmbeddingEntry> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val entries = mutableListOf<FaceEmbeddingEntry>()
+        runCatching {
+            val arr = JSONArray(prefs.getString(KEY_FACE_ENTRIES, "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val vecArr = o.getJSONArray("vec")
+                val vec = FloatArray(vecArr.length()) { vecArr.getDouble(it).toFloat() }
+                entries += FaceEmbeddingEntry(
+                    mediaId = o.getLong("mediaId"),
+                    vector = vec,
+                    thumbPath = o.optString("thumb", "")
+                )
+            }
+        }
+        return entries
     }
 
     fun renamePerson(context: Context, personId: String, newName: String) {
@@ -127,12 +156,29 @@ object AiIndexRepository {
     suspend fun indexPhotos(
         context: Context,
         items: List<MediaItem>,
-        maxPhotos: Int = 120,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): AiIndexState = withContext(Dispatchers.IO) {
-        val photos = items.filter { !it.isVideo }.take(maxPhotos)
+        val photos = items.filter { !it.isVideo }
+        val photoIdSet = photos.mapTo(HashSet()) { it.id }
         val cached = loadCached(context)
         val labelsMap = cached.labelsByMediaId.toMutableMap()
+        val scannedIds = cached.scannedIds.toMutableSet()
+        val faceEntries = loadCachedFaceEntries(context)
+            .filter { it.mediaId in photoIdSet }
+            .toMutableList()
+        val alreadyFaceScanned = faceEntries.mapTo(HashSet()) { it.mediaId }
+
+        val toScan = photos.filter { it.id !in scannedIds }
+        if (toScan.isEmpty()) {
+            val namesMap = loadPersonNames(context)
+            val clusters = clusterFaces(faceEntries, namesMap)
+            return@withContext AiIndexState(
+                labelsByMediaId = labelsMap,
+                people = clusters,
+                indexedCount = scannedIds.size,
+                scannedIds = scannedIds
+            )
+        }
 
         val labeler = ImageLabeling.getClient(
             ImageLabelerOptions.Builder()
@@ -148,15 +194,20 @@ object AiIndexRepository {
         )
 
         val faceDir = File(context.filesDir, "face_thumbs").apply { mkdirs() }
-        val faceEntries = mutableListOf<FaceEmbeddingEntry>()
+        val total = photos.size
+        var doneCount = photos.size - toScan.size
 
         try {
-            photos.forEachIndexed { idx, item ->
+            toScan.forEach { item ->
+                doneCount++
                 withContext(Dispatchers.Main) {
-                    onProgress(idx + 1, photos.size)
+                    onProgress(doneCount, total)
                 }
 
-                val bitmap = decodeScaledBitmap(context, item.uri, 640) ?: return@forEachIndexed
+                val bitmap = decodeScaledBitmap(context, item.uri, 640) ?: run {
+                    scannedIds.add(item.id)
+                    return@forEach
+                }
                 try {
                     val inputImage = InputImage.fromBitmap(bitmap, 0)
 
@@ -170,35 +221,38 @@ object AiIndexRepository {
                     }
 
                     // 2. On-device Face Detection + lightweight appearance descriptor
-                    val faces = runCatching { faceDetector.process(inputImage).awaitResult() }
-                        .getOrDefault(emptyList())
-                    faces.forEachIndexed { faceIdx, face ->
-                        val box = clampRect(face.boundingBox, bitmap.width, bitmap.height)
-                        if (box.width() >= 28 && box.height() >= 28) {
-                            val crop = Bitmap.createBitmap(
-                                bitmap,
-                                box.left,
-                                box.top,
-                                box.width(),
-                                box.height()
-                            )
-                            val vector = computeFaceDescriptor(crop)
-                            val thumbFile = File(faceDir, "face_${item.id}_$faceIdx.jpg")
-                            if (!thumbFile.exists()) {
-                                val thumb = Bitmap.createScaledBitmap(crop, 160, 160, true)
-                                FileOutputStream(thumbFile).use { out ->
-                                    thumb.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                    if (item.id !in alreadyFaceScanned) {
+                        val faces = runCatching { faceDetector.process(inputImage).awaitResult() }
+                            .getOrDefault(emptyList())
+                        faces.forEachIndexed { faceIdx, face ->
+                            val box = clampRect(face.boundingBox, bitmap.width, bitmap.height)
+                            if (box.width() >= 28 && box.height() >= 28) {
+                                val crop = Bitmap.createBitmap(
+                                    bitmap,
+                                    box.left,
+                                    box.top,
+                                    box.width(),
+                                    box.height()
+                                )
+                                val vector = computeFaceDescriptor(crop)
+                                val thumbFile = File(faceDir, "face_${item.id}_$faceIdx.jpg")
+                                if (!thumbFile.exists()) {
+                                    val thumb = Bitmap.createScaledBitmap(crop, 160, 160, true)
+                                    FileOutputStream(thumbFile).use { out ->
+                                        thumb.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                    }
+                                    if (thumb !== crop) thumb.recycle()
                                 }
-                                if (thumb !== crop) thumb.recycle()
+                                crop.recycle()
+                                faceEntries += FaceEmbeddingEntry(
+                                    mediaId = item.id,
+                                    vector = vector,
+                                    thumbPath = thumbFile.absolutePath
+                                )
                             }
-                            crop.recycle()
-                            faceEntries += FaceEmbeddingEntry(
-                                mediaId = item.id,
-                                vector = vector,
-                                thumbPath = thumbFile.absolutePath
-                            )
                         }
                     }
+                    scannedIds.add(item.id)
                 } finally {
                     bitmap.recycle()
                 }
@@ -229,15 +283,30 @@ object AiIndexRepository {
                 }
             )
         }
+        val faceEntriesJson = JSONArray()
+        faceEntries.forEach { e ->
+            faceEntriesJson.put(
+                JSONObject().apply {
+                    put("mediaId", e.mediaId)
+                    put("thumb", e.thumbPath)
+                    put("vec", JSONArray(e.vector.map { it.toDouble() }))
+                }
+            )
+        }
+        val scannedJson = JSONArray()
+        scannedIds.forEach { scannedJson.put(it) }
         prefs.edit()
             .putString(KEY_LABELS, labelsJson.toString())
             .putString(KEY_PEOPLE, peopleJson.toString())
+            .putString(KEY_FACE_ENTRIES, faceEntriesJson.toString())
+            .putString(KEY_SCANNED_IDS, scannedJson.toString())
             .apply()
 
         AiIndexState(
             labelsByMediaId = labelsMap,
             people = clusters,
-            indexedCount = labelsMap.size
+            indexedCount = scannedIds.size,
+            scannedIds = scannedIds
         )
     }
 

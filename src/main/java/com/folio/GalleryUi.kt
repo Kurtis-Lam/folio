@@ -38,7 +38,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -100,7 +99,6 @@ internal const val FAVOURITES_ALBUM_ID = "folio:favourites"
 internal enum class MainTab(val label: String) {
     PHOTOS("Photos"),
     ALBUMS("Albums"),
-    HIGHLIGHTS("Highlights"),
     DISCOVER("Discover")
 }
 
@@ -464,7 +462,6 @@ internal fun FolioBottomBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
                 when (tab) {
                     MainTab.PHOTOS -> Icon(Icons.Rounded.Image, null, iconModifier, tint)
                     MainTab.ALBUMS -> GlyphIcon(Glyph.ALBUMS, tint, iconModifier)
-                    MainTab.HIGHLIGHTS -> Icon(Icons.Rounded.Star, null, iconModifier, tint)
                     MainTab.DISCOVER -> GlyphIcon(Glyph.DISCOVER, tint, iconModifier)
                 }
                 Text(tab.label, fontSize = 11.sp, color = if (active) FolioBlue else Color(0xFF8A8A8A), maxLines = 1)
