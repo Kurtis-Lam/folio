@@ -78,6 +78,7 @@ private enum class EditTool(val label: String, val glyph: Glyph) {
     RETOUCH("Auto retouch", Glyph.RETOUCH),
     CROP("Crop", Glyph.CROP),
     ADJUST("Adjust", Glyph.ADJUST),
+    MASK("Mask", Glyph.MASK),
     FILTER("Filter", Glyph.FILTER),
     DOODLE("Doodle", Glyph.DOODLE),
     MOSAIC("Mosaic", Glyph.MOSAIC)
@@ -183,6 +184,8 @@ internal fun PhotoEditorScreen(
     var doodleColor by remember { mutableIntStateOf(Color(0xFFF44336).toArgb()) }
     var brush by remember { mutableFloatStateOf(0.015f) }
     var mosaicBrush by remember { mutableFloatStateOf(0.07f) }
+    var maskBrush by remember { mutableFloatStateOf(0.08f) }
+    var selectedMask by remember { mutableIntStateOf(-1) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmSave by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -242,6 +245,8 @@ internal fun PhotoEditorScreen(
                         ratio = aspects.firstOrNull { it.label == aspect }?.ratio,
                         brushColor = doodleColor,
                         brushWidth = if (tool == EditTool.MOSAIC) mosaicBrush else brush,
+                        maskWidth = maskBrush,
+                        selectedMask = selectedMask,
                         onChange = { state = it }
                     )
                 } else if (loaded != null) {
@@ -328,6 +333,77 @@ internal fun PhotoEditorScreen(
                             )
                             Row(
                                 modifier = Modifier.padding(bottom = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Adjustment.entries.forEach { option ->
+                                    Pill(option.label, adjustment == option) { adjustment = option }
+                                }
+                            }
+                        }
+                        EditTool.MASK -> {
+                            val mask = state.masks.getOrNull(selectedMask)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                state.masks.forEachIndexed { index, _ ->
+                                    Pill("Mask ${index + 1}", selectedMask == index) { selectedMask = index }
+                                }
+                                Pill("New", false) {
+                                    state = state.copy(masks = state.masks + LocalAdjustmentMask())
+                                    selectedMask = state.masks.lastIndex
+                                }
+                                Pill("Undo", false) {
+                                    if (mask != null && mask.strokes.isNotEmpty()) {
+                                        val masks = state.masks.toMutableList()
+                                        masks[selectedMask] = mask.copy(strokes = mask.strokes.dropLast(1))
+                                        state = state.copy(masks = masks)
+                                    }
+                                }
+                                Pill("Remove", false) {
+                                    if (mask != null) {
+                                        state = state.copy(masks = state.masks.filterIndexed { index, _ -> index != selectedMask })
+                                        selectedMask = if (state.masks.isEmpty()) -1 else selectedMask.coerceAtMost(state.masks.lastIndex)
+                                    }
+                                }
+                            }
+                            Slider(
+                                value = maskBrush,
+                                valueRange = 0.02f..0.25f,
+                                onValueChange = { maskBrush = it },
+                                enabled = mask != null,
+                                modifier = Modifier.padding(horizontal = 32.dp)
+                            )
+                            val selectedAdjustment = when (adjustment) {
+                                Adjustment.BRIGHTNESS -> mask?.adjustments?.brightness ?: 0f
+                                Adjustment.CONTRAST -> mask?.adjustments?.contrast ?: 1f
+                                Adjustment.SATURATION -> mask?.adjustments?.saturation ?: 1f
+                            }
+                            val range = when (adjustment) {
+                                Adjustment.BRIGHTNESS -> -80f..80f
+                                Adjustment.CONTRAST -> 0.6f..1.4f
+                                Adjustment.SATURATION -> 0f..2f
+                            }
+                            Slider(
+                                value = selectedAdjustment,
+                                valueRange = range,
+                                enabled = mask != null,
+                                onValueChange = { value ->
+                                    if (mask != null) {
+                                        val adjustments = when (adjustment) {
+                                            Adjustment.BRIGHTNESS -> mask.adjustments.copy(brightness = value)
+                                            Adjustment.CONTRAST -> mask.adjustments.copy(contrast = value)
+                                            Adjustment.SATURATION -> mask.adjustments.copy(saturation = value)
+                                        }
+                                        val masks = state.masks.toMutableList()
+                                        masks[selectedMask] = mask.copy(adjustments = adjustments)
+                                        state = state.copy(masks = masks)
+                                    }
+                                },
+                                modifier = Modifier.padding(horizontal = 32.dp)
+                            )
+                            Row(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Adjustment.entries.forEach { option ->
@@ -429,12 +505,16 @@ private fun EditCanvas(
     ratio: Float?,
     brushColor: Int,
     brushWidth: Float,
+    maskWidth: Float,
+    selectedMask: Int,
     onChange: (EditState) -> Unit
 ) {
     val current by rememberUpdatedState(state)
     val currentRatio by rememberUpdatedState(ratio)
     val color by rememberUpdatedState(brushColor)
     val width by rememberUpdatedState(brushWidth)
+    val currentMaskWidth by rememberUpdatedState(maskWidth)
+    val currentMask by rememberUpdatedState(selectedMask)
     val change by rememberUpdatedState(onChange)
 
     val input = when (tool) {
@@ -478,9 +558,10 @@ private fun EditCanvas(
                 }
             )
         }
-        EditTool.DOODLE, EditTool.MOSAIC -> Modifier.pointerInput(source, tool) {
+        EditTool.DOODLE, EditTool.MOSAIC, EditTool.MASK -> Modifier.pointerInput(source, tool) {
             awaitEachGesture {
                 val down = awaitFirstDown()
+                if (tool == EditTool.MASK && currentMask !in current.masks.indices) return@awaitEachGesture
                 val frameWidth = source.frameWidth(current)
                 val frameHeight = source.frameHeight(current)
                 val view = viewport(size.width.toFloat(), size.height.toFloat(), 18.dp.toPx(), frameWidth, frameHeight, current.crop)
@@ -493,9 +574,19 @@ private fun EditCanvas(
                 }
                 val before = current.strokes
                 val points = mutableListOf(toPoint(down.position))
-                fun publish() = change(
-                    current.copy(strokes = before + EditStroke(tool == EditTool.MOSAIC, color, width, points.toList()))
-                )
+                val maskIndex = currentMask
+                val maskBefore = current.masks.getOrNull(maskIndex)
+                val stroke = EditStroke(tool == EditTool.MOSAIC, color, if (tool == EditTool.MASK) currentMaskWidth else width, points.toList())
+                fun publish() {
+                    if (tool == EditTool.MASK) {
+                        val mask = maskBefore ?: return
+                        val masks = current.masks.toMutableList()
+                        masks[maskIndex] = mask.copy(strokes = mask.strokes + stroke.copy(points = points.toList()))
+                        change(current.copy(masks = masks))
+                    } else {
+                        change(current.copy(strokes = before + stroke.copy(points = points.toList())))
+                    }
+                }
                 publish()
                 drag(down.id) { pointer ->
                     points.add(toPoint(pointer.position))
@@ -526,6 +617,35 @@ private fun EditCanvas(
             )
             PhotoRenderer.draw(native, source, state)
             native.restore()
+        }
+        if (tool == EditTool.MASK) {
+            state.masks.getOrNull(selectedMask)?.strokes?.forEach { stroke ->
+                val maskPath = Path()
+                stroke.points.forEachIndexed { index, point ->
+                    val position = Offset(
+                        view.x + point.x * frameWidth * view.scale,
+                        view.y + point.y * frameHeight * view.scale
+                    )
+                    if (index == 0) maskPath.moveTo(position.x, position.y)
+                    else maskPath.lineTo(position.x, position.y)
+                }
+                if (stroke.points.size == 1) {
+                    val point = stroke.points.first()
+                    maskPath.lineTo(
+                        view.x + point.x * frameWidth * view.scale + 0.1f,
+                        view.y + point.y * frameHeight * view.scale
+                    )
+                }
+                drawPath(
+                    maskPath,
+                    Color(0x88FF3B30),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = stroke.width * min(frameWidth, frameHeight) * view.scale,
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                    )
+                )
+            }
         }
         if (!cropping) return@Canvas
 
