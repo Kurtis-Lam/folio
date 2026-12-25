@@ -246,6 +246,11 @@ internal data class EditPoint(val x: Float, val y: Float)
 
 internal data class EditStroke(val mosaic: Boolean, val color: Int, val width: Float, val points: List<EditPoint>)
 
+internal data class LocalAdjustmentMask(
+    val strokes: List<EditStroke> = emptyList(),
+    val adjustments: PhotoAdjustments = PhotoAdjustments()
+)
+
 internal data class CropRect(val left: Float = 0f, val top: Float = 0f, val right: Float = 1f, val bottom: Float = 1f)
 
 internal data class EditState(
@@ -255,12 +260,18 @@ internal data class EditState(
     val crop: CropRect = CropRect(),
     val adjustments: PhotoAdjustments = PhotoAdjustments(),
     val retouch: Boolean = false,
-    val strokes: List<EditStroke> = emptyList()
+    val strokes: List<EditStroke> = emptyList(),
+    val masks: List<LocalAdjustmentMask> = emptyList()
 ) {
     fun rotatedLeft(): EditState = copy(
         turns = (turns + 3) % 4,
         crop = CropRect(crop.top, 1f - crop.right, crop.bottom, 1f - crop.left),
-        strokes = strokes.map { stroke -> stroke.copy(points = stroke.points.map { EditPoint(it.y, 1f - it.x) }) }
+        strokes = strokes.map { stroke -> stroke.copy(points = stroke.points.map { EditPoint(it.y, 1f - it.x) }) },
+        masks = masks.map { mask ->
+            mask.copy(strokes = mask.strokes.map { stroke ->
+                stroke.copy(points = stroke.points.map { EditPoint(it.y, 1f - it.x) })
+            })
+        }
     )
 
     fun mirrored(): EditState = copy(
@@ -268,7 +279,12 @@ internal data class EditState(
         flipped = !flipped,
         angle = -angle,
         crop = CropRect(1f - crop.right, crop.top, 1f - crop.left, crop.bottom),
-        strokes = strokes.map { stroke -> stroke.copy(points = stroke.points.map { EditPoint(1f - it.x, it.y) }) }
+        strokes = strokes.map { stroke -> stroke.copy(points = stroke.points.map { EditPoint(1f - it.x, it.y) }) },
+        masks = masks.map { mask ->
+            mask.copy(strokes = mask.strokes.map { stroke ->
+                stroke.copy(points = stroke.points.map { EditPoint(1f - it.x, it.y) })
+            })
+        }
     )
 }
 
@@ -346,6 +362,37 @@ internal object PhotoRenderer {
         canvas.concat(straighten(state.angle, width, height))
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { colorFilter = filter }
         canvas.drawBitmap(bitmap, orientation, paint)
+
+        state.masks.forEach { mask ->
+            val localColor = ColorMatrix(color.array).apply {
+                postConcat(ColorMatrix(InAppPhotoEditor.buildColorMatrix(mask.adjustments).array))
+            }
+            val localPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(localColor)
+            }
+            mask.strokes.forEach { stroke ->
+                val path = Path()
+                stroke.points.forEachIndexed { index, point ->
+                    if (index == 0) path.moveTo(point.x * width, point.y * height)
+                    else path.lineTo(point.x * width, point.y * height)
+                }
+                if (stroke.points.size == 1) {
+                    path.lineTo(stroke.points[0].x * width + 0.1f, stroke.points[0].y * height)
+                }
+                val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                    strokeWidth = stroke.width * min(width, height)
+                }
+                val filledPath = Path()
+                maskPaint.getFillPath(path, filledPath)
+                canvas.save()
+                canvas.clipPath(filledPath)
+                canvas.drawBitmap(bitmap, orientation, localPaint)
+                canvas.restore()
+            }
+        }
 
         val mosaicShader = BitmapShader(source.pixelated, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
             setLocalMatrix(
