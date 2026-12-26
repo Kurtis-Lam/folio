@@ -5,7 +5,7 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.6.0] - 2026-12-26
+## [1.7.0] - 2026-12-26
 
 ### Added
 - **Blur** editor tool replacing Mosaic, with **Whole** image blur, **Radial** focus blur (adjustable strength, focus radius, and draggable center), and **Brush** blur with Undo.
@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 - **Auto retouch** tool from the photo editor.
 - **Mosaic** tool from the photo editor.
+
+## [1.6.0] - 2026-12-25
+
+### Added
+- Brush-based local masks in the photo editor with per-mask brightness, contrast, and saturation controls.
 
 ## [1.5.0] - 2026-12-24
 

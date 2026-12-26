@@ -105,7 +105,7 @@ internal enum class MainTab(val label: String) {
 internal enum class Glyph {
     BACK, ADD, LAYOUT, LAYOUT_ROWS, MORE, PIN, ALBUMS, DISCOVER, DRAG,
     CLOSE, SELECT_ALL, CHECK, EXPAND, SHARE, COMPARE, CREATE, TRASH, HEART, HEART_FILLED, EDIT, INFO,
-    SAVE, ROTATE, MIRROR, CROP, ADJUST, FILTER, DOODLE, BLUR, PALETTE
+    SAVE, ROTATE, MIRROR, CROP, ADJUST, MASK, FILTER, DOODLE, BLUR, PALETTE
 }
 
 @Composable
@@ -313,6 +313,11 @@ internal fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier)
                 stroke(2f, 17f, 5f, 17f)
                 drawCircle(tint, 3f * u, point(8f, 17f), style = Stroke(line))
                 stroke(11f, 17f, 22f, 17f)
+            }
+            Glyph.MASK -> {
+                drawCircle(tint, 9f * u, point(12f, 12f), style = Stroke(line))
+                drawCircle(tint, 3f * u, point(12f, 12f))
+                stroke(17f, 5f, 21f, 2f)
             }
             Glyph.FILTER -> {
                 drawCircle(tint, 5.5f * u, point(12f, 8f), style = Stroke(line))
