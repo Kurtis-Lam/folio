@@ -978,11 +978,9 @@ private fun FolioApp(activity: FragmentActivity) {
                     }
                     val currentCover = albumItems.firstOrNull { it.uri.toString() == savedCover }?.uri
                         ?: albumItems.firstOrNull()?.uri
-                    val hasCustom = savedCover != null && albumItems.any { it.uri.toString() == savedCover }
                     SelectAlbumCoverScreen(
                         items = albumItems,
                         currentCoverUri = currentCover,
-                        hasCustomCover = hasCustom,
                         imageLoader = imageLoader,
                         onBack = { back() },
                         onSelect = { item ->

@@ -585,7 +585,6 @@ internal fun OtherAlbumsScreen(
 internal fun SelectAlbumCoverScreen(
     items: List<MediaItem>,
     currentCoverUri: Uri?,
-    hasCustomCover: Boolean,
     imageLoader: ImageLoader,
     onBack: () -> Unit,
     onSelect: (MediaItem) -> Unit,
@@ -593,10 +592,8 @@ internal fun SelectAlbumCoverScreen(
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         BackHeader("Select album cover", onBack) {
-            if (hasCustomCover) {
-                TextButton(onClick = onReset) {
-                    Text("Reset", color = FolioBlue, fontSize = 15.sp)
-                }
+            TextButton(onClick = onReset) {
+                Text("Reset", color = FolioBlue, fontSize = 15.sp)
             }
         }
         if (items.isEmpty()) {
