@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -127,6 +128,7 @@ private sealed interface Page {
     data object OtherAlbums : Page
     data object SortAlbums : Page
     data object Hidden : Page
+    data object HiddenVaultSettings : Page
     data object Trash : Page
     data object Settings : Page
     data object Sync : Page
@@ -138,7 +140,14 @@ private sealed interface Page {
     data object Story : Page
     data object Collage : Page
 
-    class Collection(val title: String, val albumId: String? = null, val ids: Set<Long>? = null) : Page {
+    class SelectCover(val title: String, val albumId: String, val hidden: Boolean = false) : Page
+
+    class Collection(
+        val title: String,
+        val albumId: String? = null,
+        val ids: Set<Long>? = null,
+        val hidden: Boolean = false
+    ) : Page {
         val gridState = LazyGridState()
     }
 }
@@ -239,12 +248,19 @@ private fun FolioApp(activity: FragmentActivity) {
     var showMoveDialog by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
+    var showPinSetupDialog by remember { mutableStateOf(false) }
+    var pendingVaultAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var vaultPinVersion by remember { mutableIntStateOf(0) }
 
     val selectedIds = remember { mutableStateListOf<Long>() }
 
     val uiPrefs = remember { context.getSharedPreferences("folio_ui", Context.MODE_PRIVATE) }
     var albumColumns by remember { mutableIntStateOf(uiPrefs.getInt("album_columns", 2)) }
     var albumOrderVersion by remember { mutableIntStateOf(0) }
+    var albumCoverVersion by remember { mutableIntStateOf(0) }
+    var albumSortVersion by remember { mutableIntStateOf(0) }
+    var sortSheetAlbumId by remember { mutableStateOf<String?>(null) }
+    var pendingHideAlbum by remember { mutableStateOf<MediaAlbum?>(null) }
     var showNewAlbumDialog by remember { mutableStateOf(false) }
     var newAlbumName by remember { mutableStateOf<String?>(null) }
     var pendingMove by remember { mutableStateOf<Pair<String, List<Uri>>?>(null) }
@@ -317,7 +333,9 @@ private fun FolioApp(activity: FragmentActivity) {
         allMedia.filter { HiddenVault.isItemHidden(it, hiddenBuckets, hiddenMediaIds) }
     }
     val albumSections = remember(visibleMedia) { buildAlbumSections(visibleMedia) }
-    val orderedSections = remember(albumSections, albumOrderVersion) { AlbumPrefs.apply(uiPrefs, albumSections) }
+    val orderedSections = remember(albumSections, albumOrderVersion, albumCoverVersion) {
+        AlbumPrefs.apply(uiPrefs, albumSections)
+    }
 
     val mediaById = remember(allMedia) { allMedia.associateBy { it.id } }
 
@@ -471,10 +489,41 @@ private fun FolioApp(activity: FragmentActivity) {
         Toast.makeText(context, "Moved ${chosen.size} item(s) to Hidden items", Toast.LENGTH_SHORT).show()
     }
 
-    fun hideAlbum(album: MediaAlbum) {
+    fun performHideAlbum(album: MediaAlbum) {
         HiddenVault.toggleAlbumHidden(context, album.bucketId)
         hiddenBuckets = HiddenVault.getHiddenBuckets(context)
+        if ((pages.lastOrNull() as? Page.Collection)?.albumId == album.bucketId) {
+            back()
+        }
         Toast.makeText(context, "Hidden album '${album.name}'", Toast.LENGTH_SHORT).show()
+    }
+
+    fun requestHideAlbum(album: MediaAlbum) {
+        if (HiddenVault.shouldSkipHideAlbumConfirm(context)) {
+            performHideAlbum(album)
+        } else {
+            pendingHideAlbum = album
+        }
+    }
+
+    fun authenticateVault(titleOverride: String? = null, onUnlocked: () -> Unit) {
+        pendingVaultAction = onUnlocked
+        HiddenVault.authenticate(
+            activity = activity,
+            titleOverride = titleOverride,
+            onSuccess = {
+                pendingVaultAction = null
+                onUnlocked()
+            },
+            onFallbackPin = { showPinDialog = true },
+            onFingerprintChanged = {
+                Toast.makeText(
+                    context,
+                    "Enrolled fingerprints changed. Enter Vault PIN to unlock.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        )
     }
 
     fun moveSelectedToNewAlbum() {
@@ -500,15 +549,11 @@ private fun FolioApp(activity: FragmentActivity) {
     }
 
     fun openHiddenItems() {
-        if (hiddenMedia.isEmpty() && hiddenBuckets.isEmpty()) {
+        if (hiddenMedia.isEmpty() && hiddenBuckets.isEmpty() && !HiddenVault.hasPin(context)) {
             open(Page.Hidden)
             return
         }
-        HiddenVault.authenticate(
-            activity = activity,
-            onSuccess = { open(Page.Hidden) },
-            onFallbackPin = { showPinDialog = true }
-        )
+        authenticateVault { open(Page.Hidden) }
     }
 
     fun launchVideoEditor() {
@@ -553,18 +598,68 @@ private fun FolioApp(activity: FragmentActivity) {
     if (showPinDialog) {
         PinVaultDialog(
             hasExistingPin = HiddenVault.hasPin(context),
-            onDismiss = { showPinDialog = false },
+            onDismiss = {
+                showPinDialog = false
+                pendingVaultAction = null
+            },
             onAuthenticated = { pin ->
+                val action = pendingVaultAction
                 if (!HiddenVault.hasPin(context)) {
                     HiddenVault.setPin(context, pin)
-                    open(Page.Hidden)
+                    vaultPinVersion++
                     showPinDialog = false
+                    pendingVaultAction = null
+                    action?.invoke()
                 } else if (HiddenVault.verifyPin(context, pin)) {
-                    open(Page.Hidden)
                     showPinDialog = false
+                    pendingVaultAction = null
+                    action?.invoke()
                 } else {
-                    Toast.makeText(context, "Incorrect PIN", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Incorrect Vault PIN", Toast.LENGTH_SHORT).show()
                 }
+            }
+        )
+    }
+
+    if (showPinSetupDialog) {
+        PinVaultDialog(
+            hasExistingPin = false,
+            titleOverride = if (HiddenVault.hasPin(context)) "Set New Vault PIN" else "Create Hidden Vault PIN",
+            onDismiss = { showPinSetupDialog = false },
+            onAuthenticated = { pin ->
+                HiddenVault.setPin(context, pin)
+                vaultPinVersion++
+                showPinSetupDialog = false
+                Toast.makeText(context, "Vault PIN updated", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    pendingHideAlbum?.let { album ->
+        HideAlbumConfirmSheet(
+            onDismiss = { pendingHideAlbum = null },
+            onConfirm = { dontRemind ->
+                if (dontRemind) {
+                    HiddenVault.setSkipHideAlbumConfirm(context, true)
+                }
+                pendingHideAlbum = null
+                performHideAlbum(album)
+            }
+        )
+    }
+
+    sortSheetAlbumId?.let { albumId ->
+        val currentSort = remember(albumId, albumSortVersion) { AlbumPrefs.sortSpec(uiPrefs, albumId) }
+        SortBySheet(
+            current = currentSort,
+            onDismiss = { sortSheetAlbumId = null },
+            onSelect = { spec ->
+                AlbumPrefs.setSortSpec(uiPrefs, albumId, spec)
+                albumSortVersion++
+            },
+            onReset = {
+                AlbumPrefs.resetSortSpec(uiPrefs, albumId)
+                albumSortVersion++
             }
         )
     }
@@ -692,7 +787,8 @@ private fun FolioApp(activity: FragmentActivity) {
                             },
                             onSearch = openSearch,
                             onOpenAlbum = { openAlbum(it) },
-                            onHideAlbum = { hideAlbum(it) },
+                            onChangeCover = { album -> open(Page.SelectCover(album.name, album.bucketId)) },
+                            onHideAlbum = { requestHideAlbum(it) },
                             onOpenOthers = { open(Page.OtherAlbums) },
                             onOpenTrash = { open(Page.Trash) }
                         )
@@ -727,13 +823,19 @@ private fun FolioApp(activity: FragmentActivity) {
     }
 
     val collection: @Composable (Page.Collection) -> Unit = { page ->
-        val collectionItems = when {
-            page.ids != null -> visibleMedia.filter { it.id in page.ids }
-            page.albumId == ALL_PHOTOS_ALBUM_ID -> visibleMedia
-            page.albumId == VIDEOS_ALBUM_ID -> visibleMedia.filter { it.isVideo }
-            page.albumId == FAVOURITES_ALBUM_ID -> visibleMedia.filter { it.isFavorite }
-            else -> visibleMedia.filter { it.bucketId == page.albumId }
+        val sourceMedia = if (page.hidden) hiddenMedia else visibleMedia
+        val sortKey = page.albumId ?: "collection:${page.title}"
+        val sortSpec = remember(sortKey, albumSortVersion) { AlbumPrefs.sortSpec(uiPrefs, sortKey) }
+        val showDate = remember(sortKey, albumSortVersion) { AlbumPrefs.showDate(uiPrefs, sortKey) }
+        val rawItems = when {
+            page.ids != null -> sourceMedia.filter { it.id in page.ids }
+            page.albumId == ALL_PHOTOS_ALBUM_ID -> sourceMedia
+            page.albumId == VIDEOS_ALBUM_ID -> sourceMedia.filter { it.isVideo }
+            page.albumId == FAVOURITES_ALBUM_ID -> sourceMedia.filter { it.isFavorite }
+            else -> sourceMedia.filter { it.bucketId == page.albumId }
         }
+        val collectionItems = remember(rawItems, sortSpec) { sortSpec.sort(rawItems) }
+        val isRealAlbum = page.albumId != null && !page.albumId.startsWith("folio:")
         val picking = newAlbumName != null
         Column(modifier = Modifier.fillMaxSize()) {
             if (picking) {
@@ -748,31 +850,99 @@ private fun FolioApp(activity: FragmentActivity) {
             } else if (selecting) {
                 SelectionHeader(selectedIds.size, { exitSelection() }, { selectAll(collectionItems) })
             } else {
-                BackHeader(page.title, { back() }) {
-                    OverflowMenu(
-                        listOf(
-                            "Slideshow" to { openViewer(collectionItems, 0, true) },
-                            "Refresh" to { reloadAll() }
-                        )
+                val menuItems = buildList<Pair<String, () -> Unit>> {
+                    add("Sort" to { sortSheetAlbumId = sortKey })
+                    if (page.albumId != null) {
+                        add("Change album cover" to {
+                            open(Page.SelectCover(page.title, page.albumId, hidden = page.hidden))
+                        })
+                    }
+                    if (isRealAlbum && !page.hidden) {
+                        add("Hide this album" to {
+                            requestHideAlbum(
+                                MediaAlbum(
+                                    bucketId = page.albumId!!,
+                                    name = page.title,
+                                    coverUri = collectionItems.firstOrNull()?.uri ?: Uri.EMPTY,
+                                    count = collectionItems.size,
+                                    items = collectionItems
+                                )
+                            )
+                        })
+                    }
+                    add(
+                        (if (showDate) "Hide date" else "Show date") to {
+                            AlbumPrefs.setShowDate(uiPrefs, sortKey, !showDate)
+                            albumSortVersion++
+                        }
                     )
+                    add("Slideshow" to { openViewer(collectionItems, 0, true) })
+                    add("Refresh" to { reloadAll() })
+                }
+                BackHeader(page.title, { back() }) {
+                    OverflowMenu(menuItems)
                 }
             }
-            MediaGrid(
-                items = collectionItems,
-                state = page.gridState,
-                selectedIds = selectedIds,
-                imageLoader = imageLoader,
-                onTap = { idx ->
-                    if (selecting) toggleSelected(collectionItems[idx].id)
-                    else openViewer(collectionItems, idx)
-                },
-                onLongPress = { startSelecting(it.id) },
-                modifier = Modifier.weight(1f).then(
-                    if (selecting && !picking) Modifier else Modifier.navigationBarsPadding()
-                ),
-                selecting = selecting,
-                onExpand = { openPreview(collectionItems, it) }
-            )
+            val canGroupByDate = showDate && (sortSpec.by == AlbumSortBy.TIME_SHOT || sortSpec.by == AlbumSortBy.TIME_CREATED)
+            if (canGroupByDate) {
+                val sections = remember(collectionItems, sortSpec.by) {
+                    buildDaySections(collectionItems, useDateAdded = sortSpec.by == AlbumSortBy.TIME_CREATED)
+                }
+                Box(
+                    modifier = Modifier.weight(1f).then(
+                        if (selecting && !picking) Modifier else Modifier.navigationBarsPadding()
+                    )
+                ) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        state = page.gridState,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        sections.forEach { section ->
+                            item(key = "day-${section.day}", span = { GridItemSpan(maxLineSpan) }) {
+                                DayHeader(section)
+                            }
+                            items(section.items.size, key = { section.items[it].id }) { offset ->
+                                val item = section.items[offset]
+                                val idx = section.start + offset
+                                MediaThumb(
+                                    item = item,
+                                    imageLoader = imageLoader,
+                                    selected = item.id in selectedIds,
+                                    onClick = {
+                                        if (selecting) toggleSelected(item.id)
+                                        else openViewer(collectionItems, idx)
+                                    },
+                                    onLongClick = { startSelecting(item.id) },
+                                    modifier = Modifier.animateItem(),
+                                    selecting = selecting,
+                                    onExpand = { openPreview(collectionItems, idx) }
+                                )
+                            }
+                        }
+                    }
+                    FastScroller(state = page.gridState, itemCount = collectionItems.size + sections.size)
+                }
+            } else {
+                MediaGrid(
+                    items = collectionItems,
+                    state = page.gridState,
+                    selectedIds = selectedIds,
+                    imageLoader = imageLoader,
+                    onTap = { idx ->
+                        if (selecting) toggleSelected(collectionItems[idx].id)
+                        else openViewer(collectionItems, idx)
+                    },
+                    onLongPress = { startSelecting(it.id) },
+                    modifier = Modifier.weight(1f).then(
+                        if (selecting && !picking) Modifier else Modifier.navigationBarsPadding()
+                    ),
+                    selecting = selecting,
+                    onExpand = { openPreview(collectionItems, it) }
+                )
+            }
             if (selecting && !picking) selectionBar()
         }
     }
@@ -794,13 +964,48 @@ private fun FolioApp(activity: FragmentActivity) {
             when (page) {
                 Page.Home -> home()
                 is Page.Collection -> collection(page)
+                is Page.SelectCover -> {
+                    val sourceMedia = if (page.hidden) hiddenMedia else visibleMedia
+                    val albumItems = when (page.albumId) {
+                        ALL_PHOTOS_ALBUM_ID -> sourceMedia
+                        VIDEOS_ALBUM_ID -> sourceMedia.filter { it.isVideo }
+                        FAVOURITES_ALBUM_ID -> sourceMedia.filter { it.isFavorite }
+                        else -> sourceMedia.filter { it.bucketId == page.albumId }
+                    }.sortedByDescending { it.timeMs }
+                    val savedCover = remember(page.albumId, albumCoverVersion) {
+                        AlbumPrefs.customCover(uiPrefs, page.albumId)
+                    }
+                    val currentCover = albumItems.firstOrNull { it.uri.toString() == savedCover }?.uri
+                        ?: albumItems.firstOrNull()?.uri
+                    val hasCustom = savedCover != null && albumItems.any { it.uri.toString() == savedCover }
+                    SelectAlbumCoverScreen(
+                        items = albumItems,
+                        currentCoverUri = currentCover,
+                        hasCustomCover = hasCustom,
+                        imageLoader = imageLoader,
+                        onBack = { back() },
+                        onSelect = { item ->
+                            AlbumPrefs.setCustomCover(uiPrefs, page.albumId, item.uri)
+                            albumCoverVersion++
+                            Toast.makeText(context, "Album cover updated", Toast.LENGTH_SHORT).show()
+                            back()
+                        },
+                        onReset = {
+                            AlbumPrefs.clearCustomCover(uiPrefs, page.albumId)
+                            albumCoverVersion++
+                            Toast.makeText(context, "Album cover reset to latest", Toast.LENGTH_SHORT).show()
+                            back()
+                        }
+                    )
+                }
                 Page.OtherAlbums -> OtherAlbumsScreen(
                     albums = orderedSections[AlbumSection.OTHERS].orEmpty(),
                     state = otherAlbumsGridState,
                     imageLoader = imageLoader,
                     onBack = { back() },
                     onOpenAlbum = { openAlbum(it) },
-                    onHideAlbum = { hideAlbum(it) }
+                    onChangeCover = { album -> open(Page.SelectCover(album.name, album.bucketId)) },
+                    onHideAlbum = { requestHideAlbum(it) }
                 )
                 Page.SortAlbums -> SortAlbumsScreen(
                     sections = orderedSections,
@@ -821,16 +1026,39 @@ private fun FolioApp(activity: FragmentActivity) {
                     },
                     onBack = { back() }
                 )
-                Page.Hidden -> HiddenItemsScreen(
-                    media = hiddenMedia,
-                    albums = MediaRepository.groupAlbums(allMedia).filter { it.bucketId in hiddenBuckets },
-                    imageLoader = imageLoader,
+                Page.Hidden -> {
+                    val hiddenAlbums = remember(allMedia, hiddenBuckets, albumCoverVersion) {
+                        MediaRepository.groupAlbums(allMedia)
+                            .filter { it.bucketId in hiddenBuckets }
+                            .map { AlbumPrefs.applyCover(uiPrefs, it) }
+                    }
+                    HiddenItemsScreen(
+                        media = hiddenMedia,
+                        albums = hiddenAlbums,
+                        imageLoader = imageLoader,
+                        onBack = { back() },
+                        onOpenAlbum = { album ->
+                            val openHidden = {
+                                open(Page.Collection(album.name, albumId = album.bucketId, hidden = true))
+                            }
+                            if (HiddenVault.isLockPerAlbumEnabled(context)) {
+                                authenticateVault("Unlock ${album.name}") { openHidden() }
+                            } else {
+                                openHidden()
+                            }
+                        },
+                        onUnhideAlbum = { bucketId ->
+                            HiddenVault.toggleAlbumHidden(context, bucketId)
+                            hiddenBuckets = HiddenVault.getHiddenBuckets(context)
+                        },
+                        onOpenMedia = { openViewer(hiddenMedia, it) },
+                        onOpenVaultSettings = { open(Page.HiddenVaultSettings) }
+                    )
+                }
+                Page.HiddenVaultSettings -> HiddenVaultSettingsScreen(
+                    pinVersion = vaultPinVersion,
                     onBack = { back() },
-                    onUnhideAlbum = { bucketId ->
-                        HiddenVault.toggleAlbumHidden(context, bucketId)
-                        hiddenBuckets = HiddenVault.getHiddenBuckets(context)
-                    },
-                    onOpenMedia = { openViewer(hiddenMedia, it) }
+                    onSetupOrChangePin = { showPinSetupDialog = true }
                 )
                 Page.Trash -> RecentlyDeletedScreen(
                     trashed = trashedMedia,
@@ -850,6 +1078,13 @@ private fun FolioApp(activity: FragmentActivity) {
                 Page.Settings -> SettingsScreen(
                     onBack = { back() },
                     entries = listOfNotNull(
+                        "Hidden vault lock" to {
+                            if (HiddenVault.hasPin(context) || hiddenMedia.isNotEmpty() || hiddenBuckets.isNotEmpty()) {
+                                authenticateVault("Verify identity") { open(Page.HiddenVaultSettings) }
+                            } else {
+                                open(Page.HiddenVaultSettings)
+                            }
+                        },
                         "Synology Drive sync" to { open(Page.Sync) },
                         "Scan photos for people and things" to { runIndexing() },
                         "Refresh library" to { reloadAll() },
@@ -1465,29 +1700,39 @@ private fun SyncSettingsScreen(onBack: () -> Unit) {
 @Composable
 private fun PinVaultDialog(
     hasExistingPin: Boolean,
+    titleOverride: String? = null,
     onDismiss: () -> Unit,
     onAuthenticated: (String) -> Unit
 ) {
     var pin by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (hasExistingPin) "Enter Hidden Vault PIN" else "Create Hidden Vault PIN") },
-        text = {
-            OutlinedTextField(
-                value = pin,
-                onValueChange = { if (it.length <= 8) pin = it },
-                label = { Text("PIN (4+ digits)") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true
-            )
-        },
-        confirmButton = {
-            Button(enabled = pin.length >= 4, onClick = { onAuthenticated(pin) }) {
-                Text(if (hasExistingPin) "Unlock" else "Set PIN")
+    FolioSheet(onDismiss) {
+        Text(
+            titleOverride ?: if (hasExistingPin) "Enter Hidden Vault PIN" else "Create Hidden Vault PIN",
+            color = FolioText,
+            fontSize = 20.sp,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+        )
+        OutlinedTextField(
+            value = pin,
+            onValueChange = { if (it.length <= 8) pin = it },
+            label = { Text("Vault PIN (4–8 digits)") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp)
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SheetButton("CANCEL", FolioBlue, Modifier.weight(1f), onDismiss)
+            Box(modifier = Modifier.width(1.dp).height(24.dp).background(Color(0xFF444444)))
+            Box(modifier = Modifier.weight(1f)) {
+                val enabled = pin.length >= 4
+                SheetButton(
+                    if (hasExistingPin) "UNLOCK" else "SET PIN",
+                    if (enabled) FolioBlue else Color(0xFF555555),
+                    Modifier.fillMaxWidth()
+                ) {
+                    if (enabled) onAuthenticated(pin)
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
 }

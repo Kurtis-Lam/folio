@@ -42,7 +42,8 @@ data class MediaAlbum(
     val name: String,
     val coverUri: Uri,
     val count: Int,
-    val items: List<MediaItem>
+    val items: List<MediaItem>,
+    val hasCustomCover: Boolean = false
 )
 
 object MediaRepository {
@@ -86,13 +87,14 @@ object MediaRepository {
     fun groupAlbums(items: List<MediaItem>): List<MediaAlbum> {
         return items.groupBy { it.bucketId }
             .mapNotNull { (bucketId, list) ->
-                val first = list.firstOrNull() ?: return@mapNotNull null
+                val sorted = list.sortedByDescending { it.timeMs }
+                val latest = sorted.firstOrNull() ?: return@mapNotNull null
                 MediaAlbum(
                     bucketId = bucketId,
-                    name = first.bucketName.ifBlank { "Other" },
-                    coverUri = first.uri,
-                    count = list.size,
-                    items = list
+                    name = latest.bucketName.ifBlank { "Other" },
+                    coverUri = latest.uri,
+                    count = sorted.size,
+                    items = sorted
                 )
             }
             .sortedByDescending { it.count }

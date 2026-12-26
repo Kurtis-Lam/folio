@@ -1,6 +1,7 @@
 package com.folio
 
 import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -13,6 +14,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -51,10 +55,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -68,22 +75,80 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class EditTool(val label: String, val glyph: Glyph) {
-    RETOUCH("Auto retouch", Glyph.RETOUCH),
     CROP("Crop", Glyph.CROP),
     ADJUST("Adjust", Glyph.ADJUST),
     FILTER("Filter", Glyph.FILTER),
     DOODLE("Doodle", Glyph.DOODLE),
-    MOSAIC("Mosaic", Glyph.MOSAIC)
+    BLUR("Blur", Glyph.BLUR)
 }
 
-private enum class Adjustment(val label: String) { BRIGHTNESS("Brightness"), CONTRAST("Contrast"), SATURATION("Saturation") }
+private enum class Adjustment(
+    val label: String,
+    val range: ClosedFloatingPointRange<Float>,
+    val defaultValue: Float
+) {
+    BRIGHTNESS("Brightness", -100f..100f, 0f),
+    EXPOSURE("Exposure", -1.5f..1.5f, 0f),
+    CONTRAST("Contrast", 0.5f..1.5f, 1f),
+    HIGHLIGHTS("Highlights", -100f..100f, 0f),
+    SHADOWS("Shadows", -100f..100f, 0f),
+    SATURATION("Saturation", 0f..2f, 1f),
+    VIBRANCE("Vibrance", -100f..100f, 0f),
+    WARMTH("Warmth", -100f..100f, 0f),
+    TINT("Tint", -100f..100f, 0f),
+    FADE("Fade", 0f..100f, 0f),
+    SHARPNESS("Sharpness", 0f..100f, 0f),
+    VIGNETTE("Vignette", 0f..100f, 0f);
+
+    fun read(adj: PhotoAdjustments): Float = when (this) {
+        BRIGHTNESS -> adj.brightness
+        EXPOSURE -> adj.exposure
+        CONTRAST -> adj.contrast
+        HIGHLIGHTS -> adj.highlights
+        SHADOWS -> adj.shadows
+        SATURATION -> adj.saturation
+        VIBRANCE -> adj.vibrance
+        WARMTH -> adj.warmth
+        TINT -> adj.tint
+        FADE -> adj.fade
+        SHARPNESS -> adj.sharpness
+        VIGNETTE -> adj.vignette
+    }
+
+    fun write(adj: PhotoAdjustments, value: Float): PhotoAdjustments = when (this) {
+        BRIGHTNESS -> adj.copy(brightness = value)
+        EXPOSURE -> adj.copy(exposure = value)
+        CONTRAST -> adj.copy(contrast = value)
+        HIGHLIGHTS -> adj.copy(highlights = value)
+        SHADOWS -> adj.copy(shadows = value)
+        SATURATION -> adj.copy(saturation = value)
+        VIBRANCE -> adj.copy(vibrance = value)
+        WARMTH -> adj.copy(warmth = value)
+        TINT -> adj.copy(tint = value)
+        FADE -> adj.copy(fade = value)
+        SHARPNESS -> adj.copy(sharpness = value)
+        VIGNETTE -> adj.copy(vignette = value)
+    }
+
+    fun isModified(adj: PhotoAdjustments): Boolean = abs(read(adj) - defaultValue) > 0.005f
+
+    fun format(value: Float): String = when (this) {
+        EXPOSURE -> String.format(Locale.US, "%+.2f EV", value)
+        CONTRAST, SATURATION -> String.format(Locale.US, "%+.0f", (value - 1f) * 100f)
+        FADE, SHARPNESS, VIGNETTE -> String.format(Locale.US, "%.0f%%", value)
+        else -> String.format(Locale.US, "%+.0f", value)
+    }
+}
 
 private class Aspect(val label: String, val ratio: Float?)
 
@@ -105,6 +170,14 @@ private const val MIN_CROP = 0.08f
 private val doodleColors = listOf(
     Color.White, Color.Black, Color(0xFFF44336), Color(0xFFFF9800),
     Color(0xFFFFEB3B), Color(0xFF4CAF50), Color(0xFF4D8DFF), Color(0xFF9C27B0)
+)
+
+private val paletteColors = listOf(
+    Color(0xFFFFFFFF), Color(0xFFD0D0D0), Color(0xFF888888), Color(0xFF444444), Color(0xFF000000),
+    Color(0xFFFFCDD2), Color(0xFFF44336), Color(0xFFC62828), Color(0xFFFF8A65), Color(0xFFFF9800),
+    Color(0xFFFFF59D), Color(0xFFFFEB3B), Color(0xFFFBC02D), Color(0xFFAED581), Color(0xFF4CAF50),
+    Color(0xFF2E7D32), Color(0xFF4DD0E1), Color(0xFF00BCD4), Color(0xFF4D8DFF), Color(0xFF1565C0),
+    Color(0xFFCE93D8), Color(0xFF9C27B0), Color(0xFF6A1B9A), Color(0xFFF06292), Color(0xFF795548)
 )
 
 private fun viewport(areaWidth: Float, areaHeight: Float, padding: Float, width: Int, height: Int, view: CropRect): Viewport {
@@ -181,8 +254,9 @@ internal fun PhotoEditorScreen(
     var aspect by remember { mutableStateOf("Custom") }
     var adjustment by remember { mutableStateOf(Adjustment.BRIGHTNESS) }
     var doodleColor by remember { mutableIntStateOf(Color(0xFFF44336).toArgb()) }
+    var showColorPalette by remember { mutableStateOf(false) }
     var brush by remember { mutableFloatStateOf(0.015f) }
-    var mosaicBrush by remember { mutableFloatStateOf(0.07f) }
+    var blurBrush by remember { mutableFloatStateOf(0.07f) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmSave by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -201,6 +275,50 @@ internal fun PhotoEditorScreen(
         Aspect("9:16", 9f / 16f),
         Aspect("16:9", 16f / 9f)
     )
+
+    // Compute pixel-based tone/sharpness off the main thread
+    val toneKey = state.adjustments.run {
+        "${highlights.roundToInt()}_${shadows.roundToInt()}_${vibrance.roundToInt()}_${sharpness.roundToInt()}"
+    }
+    val adjustedBitmap by produceState<Bitmap?>(source?.bitmap, source, toneKey) {
+        if (source == null) {
+            value = null
+        } else if (!state.adjustments.needsPixelPass) {
+            value = source.bitmap
+        } else {
+            val adj = state.adjustments
+            value = withContext(Dispatchers.Default) {
+                InAppPhotoEditor.applyToneAndSharpness(source.bitmap, adj)
+            }
+        }
+    }
+
+    // Compute blurred preview off the main thread (quantized slightly for smooth slider response)
+    val blurStep = ((state.blurAmount / 2f).roundToInt() * 2).coerceIn(0, 100)
+    val blurredBitmap by produceState<Bitmap?>(null, adjustedBitmap, blurStep) {
+        val base = adjustedBitmap
+        if (base == null || blurStep <= 0) {
+            value = null
+        } else {
+            value = withContext(Dispatchers.Default) {
+                InAppPhotoEditor.blurBitmap(base, blurStep.toFloat())
+            }
+        }
+    }
+
+    // Dedicated brush-blur preview so brush blur always works even when Whole blur is 0
+    val needsBrushBlur = (tool == EditTool.BLUR && state.blurMode == BlurMode.BRUSH) || state.blurStrokes.isNotEmpty()
+    val brushBlurStep = max(blurStep, 56)
+    val brushBlurredBitmap by produceState<Bitmap?>(null, adjustedBitmap, needsBrushBlur, brushBlurStep) {
+        val base = adjustedBitmap
+        if (base == null || !needsBrushBlur) {
+            value = null
+        } else {
+            value = withContext(Dispatchers.Default) {
+                InAppPhotoEditor.blurBitmap(base, brushBlurStep.toFloat())
+            }
+        }
+    }
 
     fun close() {
         if (saving) return
@@ -237,11 +355,14 @@ internal fun PhotoEditorScreen(
                 if (source != null) {
                     EditCanvas(
                         source = source,
+                        adjustedBitmap = adjustedBitmap,
+                        blurredBitmap = blurredBitmap,
+                        brushBlurredBitmap = brushBlurredBitmap,
                         state = state,
                         tool = tool,
                         ratio = aspects.firstOrNull { it.label == aspect }?.ratio,
                         brushColor = doodleColor,
-                        brushWidth = if (tool == EditTool.MOSAIC) mosaicBrush else brush,
+                        brushWidth = if (tool == EditTool.BLUR) blurBrush else brush,
                         onChange = { state = it }
                     )
                 } else if (loaded != null) {
@@ -252,19 +373,12 @@ internal fun PhotoEditorScreen(
                 if (saving) CircularProgressIndicator()
             }
             Column(
-                modifier = Modifier.fillMaxWidth().height(168.dp),
+                modifier = Modifier.fillMaxWidth().height(176.dp),
                 verticalArrangement = Arrangement.Bottom,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (source != null) {
                     when (tool) {
-                        EditTool.RETOUCH -> Row(
-                            modifier = Modifier.padding(bottom = 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Pill("Original", !state.retouch) { state = state.copy(retouch = false) }
-                            Pill("Enhance", state.retouch) { state = state.copy(retouch = true) }
-                        }
                         EditTool.CROP -> {
                             Text(
                                 "Reset",
@@ -302,72 +416,234 @@ internal fun PhotoEditorScreen(
                         }
                         EditTool.ADJUST -> {
                             val values = state.adjustments
-                            val value = when (adjustment) {
-                                Adjustment.BRIGHTNESS -> values.brightness
-                                Adjustment.CONTRAST -> values.contrast
-                                Adjustment.SATURATION -> values.saturation
-                            }
-                            val range = when (adjustment) {
-                                Adjustment.BRIGHTNESS -> -80f..80f
-                                Adjustment.CONTRAST -> 0.6f..1.4f
-                                Adjustment.SATURATION -> 0f..2f
+                            val currentVal = adjustment.read(values)
+                            val modified = adjustment.isModified(values)
+                            val anyModified = Adjustment.entries.any { it.isModified(values) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "${adjustment.label}  ${adjustment.format(currentVal)}",
+                                    color = FolioText,
+                                    fontSize = 13.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    if (modified) {
+                                        Text(
+                                            "Reset",
+                                            color = FolioBlue,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.clickable {
+                                                state = state.copy(adjustments = adjustment.write(values, adjustment.defaultValue))
+                                            }
+                                        )
+                                    }
+                                    if (anyModified) {
+                                        Text(
+                                            "Reset all",
+                                            color = FolioSubtle,
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.clickable {
+                                                state = state.copy(adjustments = PhotoAdjustments(preset = values.preset))
+                                            }
+                                        )
+                                    }
+                                }
                             }
                             Slider(
-                                value = value,
-                                valueRange = range,
+                                value = currentVal,
+                                valueRange = adjustment.range,
                                 onValueChange = {
-                                    state = state.copy(
-                                        adjustments = when (adjustment) {
-                                            Adjustment.BRIGHTNESS -> values.copy(brightness = it)
-                                            Adjustment.CONTRAST -> values.copy(contrast = it)
-                                            Adjustment.SATURATION -> values.copy(saturation = it)
-                                        }
-                                    )
+                                    state = state.copy(adjustments = adjustment.write(values, it))
                                 },
-                                modifier = Modifier.padding(horizontal = 32.dp)
+                                modifier = Modifier.padding(horizontal = 28.dp)
                             )
                             Row(
-                                modifier = Modifier.padding(bottom = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Adjustment.entries.forEach { option ->
-                                    Pill(option.label, adjustment == option) { adjustment = option }
+                                    AdjustmentPill(
+                                        label = option.label,
+                                        selected = adjustment == option,
+                                        modified = option.isModified(values),
+                                        onClick = { adjustment = option }
+                                    )
                                 }
                             }
                         }
                         EditTool.FILTER -> FilterStrip(source, state.adjustments.preset) {
                             state = state.copy(adjustments = state.adjustments.copy(preset = it))
                         }
-                        EditTool.DOODLE, EditTool.MOSAIC -> {
-                            val mosaic = tool == EditTool.MOSAIC
-                            if (!mosaic) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    doodleColors.forEach { color ->
-                                        Box(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .clip(CircleShape)
-                                                .background(color)
-                                                .border(
-                                                    if (doodleColor == color.toArgb()) 3.dp else 1.dp,
-                                                    if (doodleColor == color.toArgb()) FolioBlue else Color(0xFF666666),
-                                                    CircleShape
+                        EditTool.DOODLE -> {
+                            val isPresetColor = doodleColors.any { it.toArgb() == doodleColor }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                doodleColors.forEach { color ->
+                                    val selected = doodleColor == color.toArgb()
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(color)
+                                            .border(
+                                                if (selected) 3.dp else 1.dp,
+                                                if (selected) FolioBlue else Color(0xFF666666),
+                                                CircleShape
+                                            )
+                                            .clickable { doodleColor = color.toArgb() }
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.sweepGradient(
+                                                listOf(
+                                                    Color.Red,
+                                                    Color.Yellow,
+                                                    Color.Green,
+                                                    Color.Cyan,
+                                                    Color.Blue,
+                                                    Color.Magenta,
+                                                    Color.Red
                                                 )
-                                                .clickable { doodleColor = color.toArgb() }
+                                            )
                                         )
-                                    }
+                                        .border(
+                                            if (!isPresetColor) 3.dp else 1.dp,
+                                            if (!isPresetColor) Color.White else Color(0xFF666666),
+                                            CircleShape
+                                        )
+                                        .clickable { showColorPalette = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(if (!isPresetColor) Color(doodleColor) else FolioMenu)
+                                    )
                                 }
                             }
                             Slider(
-                                value = if (mosaic) mosaicBrush else brush,
-                                valueRange = if (mosaic) 0.03f..0.15f else 0.005f..0.05f,
-                                onValueChange = { if (mosaic) mosaicBrush = it else brush = it },
+                                value = brush,
+                                valueRange = 0.005f..0.05f,
+                                onValueChange = { brush = it },
                                 modifier = Modifier.padding(horizontal = 32.dp)
                             )
-                            val last = state.strokes.indexOfLast { it.mosaic == mosaic }
-                            Box(modifier = Modifier.padding(bottom = 10.dp)) {
+                            Row(
+                                modifier = Modifier.padding(bottom = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Pill("Palette", false) { showColorPalette = true }
                                 Pill("Undo", false) {
-                                    if (last >= 0) state = state.copy(strokes = state.strokes.filterIndexed { i, _ -> i != last })
+                                    if (state.strokes.isNotEmpty()) {
+                                        state = state.copy(strokes = state.strokes.dropLast(1))
+                                    }
+                                }
+                            }
+                        }
+                        EditTool.BLUR -> {
+                            when (state.blurMode) {
+                                BlurMode.WHOLE -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Blur  ${state.blurAmount.roundToInt()}%", color = FolioText, fontSize = 13.sp)
+                                        if (state.blurAmount > 0f) {
+                                            Text(
+                                                "Reset",
+                                                color = FolioBlue,
+                                                fontSize = 13.sp,
+                                                modifier = Modifier.clickable { state = state.copy(blurAmount = 0f) }
+                                            )
+                                        }
+                                    }
+                                    Slider(
+                                        value = state.blurAmount,
+                                        valueRange = 0f..100f,
+                                        onValueChange = { state = state.copy(blurAmount = it) },
+                                        modifier = Modifier.padding(horizontal = 32.dp)
+                                    )
+                                }
+                                BlurMode.RADIAL -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Strength  ${state.blurAmount.roundToInt()}%", color = FolioText, fontSize = 12.sp)
+                                            Slider(
+                                                value = state.blurAmount,
+                                                valueRange = 0f..100f,
+                                                onValueChange = { state = state.copy(blurAmount = it) }
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Focus  ${(state.blurFocusRadius * 100f).roundToInt()}%", color = FolioText, fontSize = 12.sp)
+                                            Slider(
+                                                value = state.blurFocusRadius,
+                                                valueRange = 0.15f..0.75f,
+                                                onValueChange = { state = state.copy(blurFocusRadius = it) }
+                                            )
+                                        }
+                                    }
+                                }
+                                BlurMode.BRUSH -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Brush size", color = FolioText, fontSize = 13.sp)
+                                        if (state.blurStrokes.isNotEmpty()) {
+                                            Text(
+                                                "Undo",
+                                                color = FolioBlue,
+                                                fontSize = 13.sp,
+                                                modifier = Modifier.clickable {
+                                                    state = state.copy(blurStrokes = state.blurStrokes.dropLast(1))
+                                                }
+                                            )
+                                        }
+                                    }
+                                    Slider(
+                                        value = blurBrush,
+                                        valueRange = 0.03f..0.15f,
+                                        onValueChange = { blurBrush = it },
+                                        modifier = Modifier.padding(horizontal = 32.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.padding(bottom = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                BlurMode.entries.forEach { mode ->
+                                    Pill(mode.label, state.blurMode == mode) {
+                                        state = state.copy(
+                                            blurMode = mode,
+                                            blurAmount = if (mode == BlurMode.RADIAL && state.blurAmount <= 0f) 45f else state.blurAmount
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -377,14 +653,14 @@ internal fun PhotoEditorScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .horizontalScroll(rememberScrollState())
+                    .navigationBarsPadding(),
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 EditTool.entries.forEach { option ->
                     val tint = if (tool == option) FolioBlue else FolioText
                     Column(
                         modifier = Modifier
-                            .width(72.dp)
+                            .weight(1f)
                             .height(60.dp)
                             .clickable(role = Role.Tab) { tool = option },
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -397,6 +673,17 @@ internal fun PhotoEditorScreen(
                 }
             }
         }
+    }
+
+    if (showColorPalette) {
+        ColorPaletteSheet(
+            initialColor = Color(doodleColor),
+            onDismiss = { showColorPalette = false },
+            onSelect = { selected ->
+                doodleColor = selected.toArgb()
+                showColorPalette = false
+            }
+        )
     }
 
     if (confirmDiscard) {
@@ -424,6 +711,9 @@ internal fun PhotoEditorScreen(
 @Composable
 private fun EditCanvas(
     source: EditSource,
+    adjustedBitmap: Bitmap?,
+    blurredBitmap: Bitmap?,
+    brushBlurredBitmap: Bitmap?,
     state: EditState,
     tool: EditTool,
     ratio: Float?,
@@ -437,8 +727,8 @@ private fun EditCanvas(
     val width by rememberUpdatedState(brushWidth)
     val change by rememberUpdatedState(onChange)
 
-    val input = when (tool) {
-        EditTool.CROP -> Modifier.pointerInput(source) {
+    val input = when {
+        tool == EditTool.CROP -> Modifier.pointerInput(source) {
             var grip: Grip? = null
             var working = CropRect()
             detectDragGestures(
@@ -478,7 +768,7 @@ private fun EditCanvas(
                 }
             )
         }
-        EditTool.DOODLE, EditTool.MOSAIC -> Modifier.pointerInput(source, tool) {
+        tool == EditTool.DOODLE -> Modifier.pointerInput(source, tool) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val frameWidth = source.frameWidth(current)
@@ -494,12 +784,63 @@ private fun EditCanvas(
                 val before = current.strokes
                 val points = mutableListOf(toPoint(down.position))
                 fun publish() = change(
-                    current.copy(strokes = before + EditStroke(tool == EditTool.MOSAIC, color, width, points.toList()))
+                    current.copy(strokes = before + EditStroke(color, width, points.toList()))
                 )
                 publish()
                 drag(down.id) { pointer ->
                     points.add(toPoint(pointer.position))
                     publish()
+                    pointer.consume()
+                }
+            }
+        }
+        tool == EditTool.BLUR && state.blurMode == BlurMode.BRUSH -> Modifier.pointerInput(source, tool, state.blurMode) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val frameWidth = source.frameWidth(current)
+                val frameHeight = source.frameHeight(current)
+                val view = viewport(size.width.toFloat(), size.height.toFloat(), 18.dp.toPx(), frameWidth, frameHeight, current.crop)
+                val inverse = android.graphics.Matrix()
+                PhotoRenderer.straighten(current.angle, frameWidth.toFloat(), frameHeight.toFloat()).invert(inverse)
+                fun toPoint(position: Offset): EditPoint {
+                    val point = floatArrayOf((position.x - view.x) / view.scale, (position.y - view.y) / view.scale)
+                    inverse.mapPoints(point)
+                    return EditPoint(point[0] / frameWidth, point[1] / frameHeight)
+                }
+                val before = current.blurStrokes
+                val points = mutableListOf(toPoint(down.position))
+                fun publish() = change(
+                    current.copy(blurStrokes = before + BlurStroke(width, points.toList()))
+                )
+                publish()
+                drag(down.id) { pointer ->
+                    points.add(toPoint(pointer.position))
+                    publish()
+                    pointer.consume()
+                }
+            }
+        }
+        tool == EditTool.BLUR && state.blurMode == BlurMode.RADIAL -> Modifier.pointerInput(source, tool, state.blurMode) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val frameWidth = source.frameWidth(current)
+                val frameHeight = source.frameHeight(current)
+                val view = viewport(size.width.toFloat(), size.height.toFloat(), 18.dp.toPx(), frameWidth, frameHeight, current.crop)
+                val inverse = android.graphics.Matrix()
+                PhotoRenderer.straighten(current.angle, frameWidth.toFloat(), frameHeight.toFloat()).invert(inverse)
+                fun updateCenter(position: Offset) {
+                    val point = floatArrayOf((position.x - view.x) / view.scale, (position.y - view.y) / view.scale)
+                    inverse.mapPoints(point)
+                    change(
+                        current.copy(
+                            blurCenterX = (point[0] / frameWidth).coerceIn(0f, 1f),
+                            blurCenterY = (point[1] / frameHeight).coerceIn(0f, 1f)
+                        )
+                    )
+                }
+                updateCenter(down.position)
+                drag(down.id) { pointer ->
+                    updateCenter(pointer.position)
                     pointer.consume()
                 }
             }
@@ -524,9 +865,28 @@ private fun EditCanvas(
                 shown.right * frameWidth,
                 shown.bottom * frameHeight
             )
-            PhotoRenderer.draw(native, source, state)
+            PhotoRenderer.draw(
+                canvas = native,
+                source = source,
+                state = state,
+                adjustedBitmap = adjustedBitmap,
+                blurredBitmap = blurredBitmap,
+                brushBlurredBitmap = brushBlurredBitmap
+            )
             native.restore()
         }
+
+        // Show subtle focus circle while adjusting radial blur
+        if (tool == EditTool.BLUR && state.blurMode == BlurMode.RADIAL) {
+            val point = floatArrayOf(state.blurCenterX * frameWidth, state.blurCenterY * frameHeight)
+            PhotoRenderer.straighten(state.angle, frameWidth.toFloat(), frameHeight.toFloat()).mapPoints(point)
+            val center = Offset(view.x + point[0] * view.scale, view.y + point[1] * view.scale)
+            val outer = state.blurFocusRadius * max(frameWidth, frameHeight) * view.scale
+            drawCircle(Color(0xAAFFFFFF), radius = outer * 0.35f, center = center, style = Stroke(1.5.dp.toPx()))
+            drawCircle(Color(0x55FFFFFF), radius = outer, center = center, style = Stroke(1.dp.toPx()))
+            drawCircle(Color.White, radius = 4.dp.toPx(), center = center)
+        }
+
         if (!cropping) return@Canvas
 
         val full = view.rect(CropRect(), frameWidth, frameHeight)
@@ -546,7 +906,7 @@ private fun EditCanvas(
             val y = rect.top + rect.height * row / 3
             drawLine(grid, Offset(rect.left, y), Offset(rect.right, y), 1f)
         }
-        drawRect(Color(0xAAFFFFFF), rect.topLeft, rect.size, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+        drawRect(Color(0xAAFFFFFF), rect.topLeft, rect.size, style = Stroke(1.dp.toPx()))
 
         val arm = 20.dp.toPx()
         val thick = 4.dp.toPx()
@@ -561,6 +921,187 @@ private fun EditCanvas(
         }
         listOf(rect.left, rect.right).forEach { x ->
             drawLine(Color.White, Offset(x, rect.center.y - arm / 2), Offset(x, rect.center.y + arm / 2), thick)
+        }
+    }
+}
+
+@Composable
+private fun ColorPaletteSheet(
+    initialColor: Color,
+    onDismiss: () -> Unit,
+    onSelect: (Color) -> Unit
+) {
+    val initialHsv = remember(initialColor) {
+        FloatArray(3).also { AndroidColor.colorToHSV(initialColor.toArgb(), it) }
+    }
+    var hue by remember { mutableFloatStateOf(initialHsv[0]) }
+    var sat by remember { mutableFloatStateOf(initialHsv[1]) }
+    var value by remember { mutableFloatStateOf(initialHsv[2]) }
+    val selectedColor = remember(hue, sat, value) {
+        Color(AndroidColor.HSVToColor(floatArrayOf(hue, sat, value)))
+    }
+    var hexText by remember { mutableStateOf(String.format(Locale.US, "%06X", selectedColor.toArgb() and 0xFFFFFF)) }
+
+    fun setFromColor(color: Color) {
+        val hsv = FloatArray(3)
+        AndroidColor.colorToHSV(color.toArgb(), hsv)
+        hue = hsv[0]
+        sat = hsv[1]
+        value = hsv[2]
+        hexText = String.format(Locale.US, "%06X", color.toArgb() and 0xFFFFFF)
+    }
+
+    FolioSheet(onDismiss) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Color palette", color = FolioText, fontSize = 19.sp, modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(selectedColor)
+                    .border(1.5.dp, Color(0xFF777777), CircleShape)
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(FolioField)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("#", color = FolioSubtle, fontSize = 14.sp)
+                BasicTextField(
+                    value = hexText,
+                    onValueChange = { raw ->
+                        val cleaned = raw.uppercase(Locale.US).filter { it in "0123456789ABCDEF" }.take(6)
+                        hexText = cleaned
+                        if (cleaned.length == 6) {
+                            runCatching { AndroidColor.parseColor("#$cleaned") }.getOrNull()?.let { parsed ->
+                                val hsv = FloatArray(3)
+                                AndroidColor.colorToHSV(parsed, hsv)
+                                hue = hsv[0]
+                                sat = hsv[1]
+                                value = hsv[2]
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = TextStyle(color = FolioText, fontSize = 14.sp),
+                    cursorBrush = SolidColor(FolioBlue),
+                    modifier = Modifier.width(68.dp)
+                )
+            }
+        }
+
+        // Interactive 2D Saturation × Value picker
+        val pureHueColor = remember(hue) { Color(AndroidColor.HSVToColor(floatArrayOf(hue, 1f, 1f))) }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(170.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .pointerInput(Unit) {
+                    detectTapGestures { pos ->
+                        sat = (pos.x / size.width).coerceIn(0f, 1f)
+                        value = (1f - pos.y / size.height).coerceIn(0f, 1f)
+                        val argb = AndroidColor.HSVToColor(floatArrayOf(hue, sat, value))
+                        hexText = String.format(Locale.US, "%06X", argb and 0xFFFFFF)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        sat = (change.position.x / size.width).coerceIn(0f, 1f)
+                        value = (1f - change.position.y / size.height).coerceIn(0f, 1f)
+                        val argb = AndroidColor.HSVToColor(floatArrayOf(hue, sat, value))
+                        hexText = String.format(Locale.US, "%06X", argb and 0xFFFFFF)
+                    }
+                }
+        ) {
+            drawRect(Brush.horizontalGradient(listOf(Color.White, pureHueColor)))
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+            val thumb = Offset(sat * size.width, (1f - value) * size.height)
+            drawCircle(Color.White, radius = 10.dp.toPx(), center = thumb, style = Stroke(2.5.dp.toPx()))
+            drawCircle(Color.Black.copy(alpha = 0.45f), radius = 12.dp.toPx(), center = thumb, style = Stroke(1.dp.toPx()))
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Hue rainbow bar
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .clip(CircleShape)
+                .pointerInput(Unit) {
+                    detectTapGestures { pos ->
+                        hue = ((pos.x / size.width) * 360f).coerceIn(0f, 360f)
+                        val argb = AndroidColor.HSVToColor(floatArrayOf(hue, sat, value))
+                        hexText = String.format(Locale.US, "%06X", argb and 0xFFFFFF)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, _ ->
+                        change.consume()
+                        hue = ((change.position.x / size.width) * 360f).coerceIn(0f, 360f)
+                        val argb = AndroidColor.HSVToColor(floatArrayOf(hue, sat, value))
+                        hexText = String.format(Locale.US, "%06X", argb and 0xFFFFFF)
+                    }
+                }
+        ) {
+            drawRect(
+                Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFFFF0000),
+                        Color(0xFFFFFF00),
+                        Color(0xFF00FF00),
+                        Color(0xFF00FFFF),
+                        Color(0xFF0000FF),
+                        Color(0xFFFF00FF),
+                        Color(0xFFFF0000)
+                    )
+                )
+            )
+            val tx = (hue / 360f) * size.width
+            drawCircle(Color.White, radius = size.height / 2f - 2.dp.toPx(), center = Offset(tx, size.height / 2f), style = Stroke(3.dp.toPx()))
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Curated swatch grid (5 x 5)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            paletteColors.chunked(5).forEach { rowColors ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    rowColors.forEach { swatch ->
+                        val active = swatch.toArgb() == selectedColor.toArgb()
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .border(
+                                    if (active) 3.dp else 1.dp,
+                                    if (active) FolioBlue else Color(0xFF555555),
+                                    CircleShape
+                                )
+                                .clickable { setFromColor(swatch) }
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SheetButton("CANCEL", FolioBlue, Modifier.weight(1f), onDismiss)
+            Box(modifier = Modifier.width(1.dp).height(24.dp).background(Color(0xFF444444)))
+            SheetButton("APPLY", FolioBlue, Modifier.weight(1f)) { onSelect(selectedColor) }
         }
     }
 }
@@ -646,6 +1187,34 @@ private fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 9.dp)
     )
+}
+
+@Composable
+private fun AdjustmentPill(label: String, selected: Boolean, modified: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) Color(0xFFD6D6D6) else Color(0xFF2A2A2A))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+    ) {
+        if (modified) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) Color.Black else FolioBlue)
+            )
+        }
+        Text(
+            label,
+            color = if (selected) Color.Black else FolioText,
+            fontSize = 14.sp,
+            maxLines = 1
+        )
+    }
 }
 
 @Composable

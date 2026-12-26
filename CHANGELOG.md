@@ -5,6 +5,24 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-26
+
+### Added
+- **Blur** editor tool replacing Mosaic, with **Whole** image blur, **Radial** focus blur (adjustable strength, focus radius, and draggable center), and **Brush** blur with Undo.
+- Expanded **Adjust** controls with **Exposure**, **Highlights**, **Shadows**, **Vibrance**, **Warmth**, **Tint**, **Fade**, **Sharpness**, and **Vignette**, plus live value readouts, active-change dots, and Reset / Reset all controls.
+- Full **Color palette** picker in **Doodle** with a 2D saturation/value square, hue rainbow slider, editable hex code input, and curated swatch grid.
+- Custom album cover picker (**Change album cover** / **Select album cover**), with automatic fallback to the latest image in the album when no custom cover is set or if it is removed.
+- Album overflow actions matching the gallery workflow: **Sort** (**Time shot**, **Time created**, **File name**, **File size** with direction toggle and Reset), **Change album cover**, **Hide this album** (with "Don't remind me again" confirmation sheet), and **Show date** grouping.
+- **Hidden vault lock** settings with a dedicated Keystore-backed strong biometric (fingerprint) lock invalidated on biometric enrollment changes, customizable prompt title/subtitle, per-hidden-album locking toggle, key re-bind option, and a salted SHA-256 custom **Vault PIN** fallback.
+
+### Changed
+- Album covers always resolve to the latest image (`timeMs`) when no valid custom cover is selected, across Albums, More albums, Others, Sort albums, and Hidden items.
+- Hidden items and Vault PIN prompts now use Folio's dark bottom-sheet styling, and hidden albums can be opened directly from Hidden items.
+
+### Removed
+- **Auto retouch** tool from the photo editor.
+- **Mosaic** tool from the photo editor.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

@@ -41,9 +41,12 @@ internal data class DaySection(val day: LocalDate, val items: List<MediaItem>, v
 internal fun dayOf(item: MediaItem): LocalDate =
     Instant.ofEpochMilli(item.timeMs).atZone(ZoneId.systemDefault()).toLocalDate()
 
-private fun buildDaySections(items: List<MediaItem>): List<DaySection> {
+internal fun buildDaySections(items: List<MediaItem>, useDateAdded: Boolean = false): List<DaySection> {
     var start = 0
-    return items.groupBy(::dayOf).map { (day, list) ->
+    return items.groupBy { item ->
+        val ms = if (useDateAdded) item.dateAddedSec * 1000L else item.timeMs
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+    }.map { (day, list) ->
         DaySection(day, list, start).also { start += list.size }
     }
 }
@@ -127,7 +130,7 @@ internal fun PhotosGrid(
 }
 
 @Composable
-private fun DayHeader(section: DaySection) {
+internal fun DayHeader(section: DaySection) {
     val context = LocalContext.current
     val place by produceState<String?>(null, section.items) {
         value = PlaceRepository.districtFor(context, section.items)

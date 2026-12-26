@@ -105,7 +105,7 @@ internal enum class MainTab(val label: String) {
 internal enum class Glyph {
     BACK, ADD, LAYOUT, LAYOUT_ROWS, MORE, PIN, ALBUMS, DISCOVER, DRAG,
     CLOSE, SELECT_ALL, CHECK, EXPAND, SHARE, COMPARE, CREATE, TRASH, HEART, HEART_FILLED, EDIT, INFO,
-    SAVE, ROTATE, MIRROR, RETOUCH, CROP, ADJUST, FILTER, DOODLE, MOSAIC
+    SAVE, ROTATE, MIRROR, CROP, ADJUST, FILTER, DOODLE, BLUR, PALETTE
 }
 
 @Composable
@@ -300,11 +300,6 @@ internal fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier)
                 drawPath(left, tint, style = Stroke(line))
                 drawPath(right, tint)
             }
-            Glyph.RETOUCH -> {
-                drawArc(tint, -60f, 290f, false, point(4f, 4f), Size(17f * u, 17f * u), style = Stroke(line, cap = StrokeCap.Round))
-                stroke(5f, 1.5f, 5f, 8.5f)
-                stroke(1.5f, 5f, 8.5f, 5f)
-            }
             Glyph.CROP -> {
                 stroke(7f, 2f, 7f, 17f)
                 stroke(7f, 17f, 22f, 17f)
@@ -331,10 +326,24 @@ internal fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier)
                 stroke(11f, 15f, 9f, 13f)
                 drawCircle(tint, 3f * u, point(6.5f, 17.5f), style = Stroke(line))
             }
-            Glyph.MOSAIC -> {
-                box(3f, 3f, 18f, 18f)
-                drawRect(tint, point(6f, 12f), Size(6f * u, 6f * u))
-                drawRect(tint, point(12f, 6f), Size(6f * u, 6f * u))
+            Glyph.BLUR -> {
+                val drop = Path().apply {
+                    moveTo(12f * u, 3f * u)
+                    cubicTo(12f * u, 3f * u, 5.5f * u, 10.5f * u, 5.5f * u, 14.5f * u)
+                    cubicTo(5.5f * u, 18.2f * u, 8.4f * u, 21f * u, 12f * u, 21f * u)
+                    cubicTo(15.6f * u, 21f * u, 18.5f * u, 18.2f * u, 18.5f * u, 14.5f * u)
+                    cubicTo(18.5f * u, 10.5f * u, 12f * u, 3f * u, 12f * u, 3f * u)
+                    close()
+                }
+                drawPath(drop, tint, style = Stroke(line))
+                drawCircle(tint.copy(alpha = 0.55f), 2.6f * u, point(12f, 14.8f))
+            }
+            Glyph.PALETTE -> {
+                drawCircle(tint, 9.2f * u, point(12f, 12f), style = Stroke(line))
+                drawCircle(Color(0xFFF44336), 1.8f * u, point(8.5f, 9f))
+                drawCircle(Color(0xFFFFEB3B), 1.8f * u, point(13.5f, 7.8f))
+                drawCircle(Color(0xFF4CAF50), 1.8f * u, point(16.6f, 11.8f))
+                drawCircle(Color(0xFF4D8DFF), 1.8f * u, point(13.2f, 16f))
             }
         }
     }

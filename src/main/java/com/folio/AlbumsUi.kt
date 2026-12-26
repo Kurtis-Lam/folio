@@ -45,6 +45,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FilterNone
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -103,14 +105,35 @@ internal enum class AlbumOrder(val label: String) {
     COUNT("Item count")
 }
 
+internal enum class AlbumSortBy(val label: String) {
+    TIME_SHOT("Time shot"),
+    TIME_CREATED("Time created"),
+    FILE_NAME("File name"),
+    FILE_SIZE("File size")
+}
+
+internal data class AlbumSortSpec(
+    val by: AlbumSortBy = AlbumSortBy.TIME_SHOT,
+    val descending: Boolean = true
+) {
+    fun sort(items: List<MediaItem>): List<MediaItem> = when (by) {
+        AlbumSortBy.TIME_SHOT -> if (descending) items.sortedByDescending { it.timeMs } else items.sortedBy { it.timeMs }
+        AlbumSortBy.TIME_CREATED -> if (descending) items.sortedByDescending { it.dateAddedSec } else items.sortedBy { it.dateAddedSec }
+        AlbumSortBy.FILE_NAME -> if (descending) items.sortedByDescending { it.name.lowercase() } else items.sortedBy { it.name.lowercase() }
+        AlbumSortBy.FILE_SIZE -> if (descending) items.sortedByDescending { it.sizeBytes } else items.sortedBy { it.sizeBytes }
+    }
+}
+
 private val generalNames = listOf("camera", "screenshots", "huawei share", "screenrecorder", "screen recordings")
 private val appNames = listOf(
     "instagram", "snapchat", "whatsapp", "wechat", "weixin", "telegram",
     "messenger", "facebook", "twitter", "tiktok", "reddit"
 )
 
-private fun virtualAlbum(id: String, name: String, items: List<MediaItem>) =
-    MediaAlbum(id, name, items.firstOrNull()?.uri ?: Uri.EMPTY, items.size, items)
+private fun virtualAlbum(id: String, name: String, items: List<MediaItem>): MediaAlbum {
+    val sorted = items.sortedByDescending { it.timeMs }
+    return MediaAlbum(id, name, sorted.firstOrNull()?.uri ?: Uri.EMPTY, sorted.size, sorted)
+}
 
 private fun sectionOf(album: MediaAlbum): AlbumSection {
     val name = album.name.lowercase()
@@ -168,17 +191,67 @@ internal object AlbumPrefs {
         editor.apply()
     }
 
+    fun customCover(prefs: SharedPreferences, bucketId: String): String? =
+        prefs.getString("album_cover_$bucketId", null)
+
+    fun setCustomCover(prefs: SharedPreferences, bucketId: String, uri: Uri) {
+        prefs.edit().putString("album_cover_$bucketId", uri.toString()).apply()
+    }
+
+    fun clearCustomCover(prefs: SharedPreferences, bucketId: String) {
+        prefs.edit().remove("album_cover_$bucketId").apply()
+    }
+
+    fun applyCover(prefs: SharedPreferences, album: MediaAlbum): MediaAlbum {
+        val saved = customCover(prefs, album.bucketId)
+        val matched = if (saved != null) album.items.firstOrNull { it.uri.toString() == saved } else null
+        if (matched != null) {
+            return album.copy(coverUri = matched.uri, hasCustomCover = true)
+        }
+        val latest = album.items.maxByOrNull { it.timeMs }?.uri ?: album.coverUri
+        return album.copy(coverUri = latest, hasCustomCover = false)
+    }
+
+    fun sortSpec(prefs: SharedPreferences, albumId: String): AlbumSortSpec {
+        val byName = prefs.getString("album_items_sort_by_$albumId", null)
+        val by = AlbumSortBy.entries.firstOrNull { it.name == byName } ?: AlbumSortBy.TIME_SHOT
+        val desc = prefs.getBoolean("album_items_sort_desc_$albumId", true)
+        return AlbumSortSpec(by, desc)
+    }
+
+    fun setSortSpec(prefs: SharedPreferences, albumId: String, spec: AlbumSortSpec) {
+        prefs.edit()
+            .putString("album_items_sort_by_$albumId", spec.by.name)
+            .putBoolean("album_items_sort_desc_$albumId", spec.descending)
+            .apply()
+    }
+
+    fun resetSortSpec(prefs: SharedPreferences, albumId: String) {
+        prefs.edit()
+            .remove("album_items_sort_by_$albumId")
+            .remove("album_items_sort_desc_$albumId")
+            .apply()
+    }
+
+    fun showDate(prefs: SharedPreferences, albumId: String): Boolean =
+        prefs.getBoolean("album_show_date_$albumId", false)
+
+    fun setShowDate(prefs: SharedPreferences, albumId: String, show: Boolean) {
+        prefs.edit().putBoolean("album_show_date_$albumId", show).apply()
+    }
+
     fun apply(
         prefs: SharedPreferences,
         sections: Map<AlbumSection, List<MediaAlbum>>
     ): Map<AlbumSection, List<MediaAlbum>> = sections.mapValues { (section, albums) ->
+        val withCovers = albums.map { applyCover(prefs, it) }
         when (order(prefs, section)) {
-            AlbumOrder.NAME -> albums.sortedBy { it.name.lowercase() }
-            AlbumOrder.COUNT -> albums.sortedByDescending { it.count }
+            AlbumOrder.NAME -> withCovers.sortedBy { it.name.lowercase() }
+            AlbumOrder.COUNT -> withCovers.sortedByDescending { it.count }
             AlbumOrder.CUSTOM -> {
                 val saved = prefs.getString("album_order_${section.name}", null)?.split("\n").orEmpty()
                 val positions = saved.withIndex().associate { it.value to it.index }
-                albums.sortedBy { positions[it.bucketId] ?: Int.MAX_VALUE }
+                withCovers.sortedBy { positions[it.bucketId] ?: Int.MAX_VALUE }
             }
         }
     }
@@ -198,6 +271,7 @@ internal fun AlbumsScreen(
     onToggleColumns: () -> Unit,
     onSearch: () -> Unit,
     onOpenAlbum: (MediaAlbum) -> Unit,
+    onChangeCover: (MediaAlbum) -> Unit,
     onHideAlbum: (MediaAlbum) -> Unit,
     onOpenOthers: () -> Unit,
     onOpenTrash: () -> Unit
@@ -242,6 +316,7 @@ internal fun AlbumsScreen(
                     compact = compact,
                     ratio = if (hero) 1.55f else 0.75f,
                     onOpen = { onOpenAlbum(album) },
+                    onChangeCover = { onChangeCover(album) },
                     onHide = if (isVirtual(album)) null else ({ onHideAlbum(album) })
                 )
             }
@@ -250,7 +325,7 @@ internal fun AlbumsScreen(
             }
             if (compact) {
                 items(more, key = { it.bucketId }) { album ->
-                    AlbumCard(album, imageLoader, true, 1f, { onOpenAlbum(album) }, { onHideAlbum(album) })
+                    AlbumCard(album, imageLoader, true, 1f, { onOpenAlbum(album) }, { onChangeCover(album) }, { onHideAlbum(album) })
                 }
                 if (others.isNotEmpty()) {
                     item(key = "others-card") {
@@ -265,7 +340,7 @@ internal fun AlbumsScreen(
                     item(key = "more-list", span = { GridItemSpan(maxLineSpan) }) {
                         Column(modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(FolioCard)) {
                             more.forEach { album ->
-                                AlbumRow(album, imageLoader, { onOpenAlbum(album) }, { onHideAlbum(album) })
+                                AlbumRow(album, imageLoader, { onOpenAlbum(album) }, { onChangeCover(album) }, { onHideAlbum(album) })
                             }
                             if (others.isNotEmpty()) {
                                 IconRow(Icons.Rounded.FilterNone, "Others", null, onOpenOthers)
@@ -285,7 +360,13 @@ internal fun AlbumsScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AlbumRow(album: MediaAlbum, imageLoader: ImageLoader, onOpen: () -> Unit, onHide: () -> Unit) {
+private fun AlbumRow(
+    album: MediaAlbum,
+    imageLoader: ImageLoader,
+    onOpen: () -> Unit,
+    onChangeCover: () -> Unit,
+    onHide: () -> Unit
+) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -305,7 +386,7 @@ private fun AlbumRow(album: MediaAlbum, imageLoader: ImageLoader, onOpen: () -> 
         Spacer(Modifier.width(16.dp))
         Text(album.name, color = FolioText, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(formatCount(album.count), color = FolioSubtle, fontSize = 15.sp)
-        HideMenu(menuOpen, { menuOpen = false }, onHide)
+        AlbumMenu(menuOpen, { menuOpen = false }, onChangeCover, onHide)
     }
 }
 
@@ -346,15 +427,31 @@ private fun IconCard(icon: ImageVector, label: String, count: Int, onClick: () -
 }
 
 @Composable
-private fun HideMenu(expanded: Boolean, onDismiss: () -> Unit, onHide: () -> Unit) {
+private fun AlbumMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onChangeCover: (() -> Unit)?,
+    onHide: (() -> Unit)?
+) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, containerColor = FolioMenu) {
-        DropdownMenuItem(
-            text = { Text("Hide album") },
-            onClick = {
-                onDismiss()
-                onHide()
-            }
-        )
+        if (onChangeCover != null) {
+            DropdownMenuItem(
+                text = { Text("Change album cover") },
+                onClick = {
+                    onDismiss()
+                    onChangeCover()
+                }
+            )
+        }
+        if (onHide != null) {
+            DropdownMenuItem(
+                text = { Text("Hide album") },
+                onClick = {
+                    onDismiss()
+                    onHide()
+                }
+            )
+        }
     }
 }
 
@@ -366,6 +463,7 @@ private fun AlbumCard(
     compact: Boolean,
     ratio: Float,
     onOpen: () -> Unit,
+    onChangeCover: (() -> Unit)?,
     onHide: (() -> Unit)?
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -375,10 +473,11 @@ private fun AlbumCard(
         FAVOURITES_ALBUM_ID -> Icons.Rounded.Favorite
         else -> null
     }
+    val hasMenu = onChangeCover != null || onHide != null
     Column(
         modifier = Modifier.combinedClickable(
             onClick = onOpen,
-            onLongClick = if (onHide != null) ({ menuOpen = true }) else null
+            onLongClick = if (hasMenu) ({ menuOpen = true }) else null
         )
     ) {
         Box(
@@ -389,7 +488,7 @@ private fun AlbumCard(
                 .background(FolioField)
         ) {
             val rows = if (compact) 4 else 3
-            if (album.bucketId == ALL_PHOTOS_ALBUM_ID && album.items.size >= 4 * rows) {
+            if (album.bucketId == ALL_PHOTOS_ALBUM_ID && !album.hasCustomCover && album.items.size >= 4 * rows) {
                 Mosaic(album.items, 4, rows, imageLoader)
             } else {
                 AsyncImage(
@@ -428,7 +527,7 @@ private fun AlbumCard(
             Text(album.name, color = FolioText, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
             Text(formatCount(album.count), color = FolioSubtle, fontSize = 14.sp)
         }
-        if (onHide != null) HideMenu(menuOpen, { menuOpen = false }, onHide)
+        if (hasMenu) AlbumMenu(menuOpen, { menuOpen = false }, onChangeCover, onHide)
     }
 }
 
@@ -458,6 +557,7 @@ internal fun OtherAlbumsScreen(
     imageLoader: ImageLoader,
     onBack: () -> Unit,
     onOpenAlbum: (MediaAlbum) -> Unit,
+    onChangeCover: (MediaAlbum) -> Unit,
     onHideAlbum: (MediaAlbum) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -474,9 +574,155 @@ internal fun OtherAlbumsScreen(
                 modifier = Modifier.weight(1f).navigationBarsPadding()
             ) {
                 items(albums, key = { it.bucketId }) { album ->
-                    AlbumCard(album, imageLoader, true, 1f, { onOpenAlbum(album) }, { onHideAlbum(album) })
+                    AlbumCard(album, imageLoader, true, 1f, { onOpenAlbum(album) }, { onChangeCover(album) }, { onHideAlbum(album) })
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun SelectAlbumCoverScreen(
+    items: List<MediaItem>,
+    currentCoverUri: Uri?,
+    hasCustomCover: Boolean,
+    imageLoader: ImageLoader,
+    onBack: () -> Unit,
+    onSelect: (MediaItem) -> Unit,
+    onReset: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        BackHeader("Select album cover", onBack) {
+            if (hasCustomCover) {
+                TextButton(onClick = onReset) {
+                    Text("Reset", color = FolioBlue, fontSize = 15.sp)
+                }
+            }
+        }
+        if (items.isEmpty()) {
+            EmptyState("No photos or videos")
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f).navigationBarsPadding()
+            ) {
+                items(items.size, key = { items[it].id }) { index ->
+                    val item = items[index]
+                    val isCurrent = currentCoverUri == item.uri
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .border(if (isCurrent) 2.5.dp else 0.dp, if (isCurrent) FolioBlue else Color.Transparent)
+                    ) {
+                        MediaThumb(
+                            item = item,
+                            imageLoader = imageLoader,
+                            selected = isCurrent,
+                            onClick = { onSelect(item) },
+                            selecting = isCurrent
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SortBySheet(
+    current: AlbumSortSpec,
+    onDismiss: () -> Unit,
+    onSelect: (AlbumSortSpec) -> Unit,
+    onReset: () -> Unit
+) {
+    FolioSheet(onDismiss) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Sort by", color = FolioText, fontSize = 20.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = {
+                onReset()
+                onDismiss()
+            }) {
+                Text("Reset", color = FolioBlue, fontSize = 15.sp)
+            }
+        }
+        AlbumSortBy.entries.forEachIndexed { index, option ->
+            val selected = current.by == option
+            val arrow = if (selected) (if (current.descending) " ↓" else " ↑") else ""
+            if (index > 0) {
+                HorizontalDivider(color = Color(0x22FFFFFF), thickness = 0.5.dp)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clickable {
+                        val next = if (selected) {
+                            current.copy(descending = !current.descending)
+                        } else {
+                            AlbumSortSpec(by = option, descending = option != AlbumSortBy.FILE_NAME)
+                        }
+                        onSelect(next)
+                        onDismiss()
+                    }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    option.label + arrow,
+                    color = if (selected) FolioBlue else FolioText,
+                    fontSize = 16.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HideAlbumConfirmSheet(
+    onDismiss: () -> Unit,
+    onConfirm: (dontRemindAgain: Boolean) -> Unit
+) {
+    var dontRemind by remember { mutableStateOf(false) }
+    FolioSheet(onDismiss) {
+        Text(
+            "Hide all these items?",
+            color = FolioText,
+            fontSize = 20.sp,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+        )
+        Text(
+            "To view hidden items, go to the Albums tab, touch the More icon in the top right corner, then touch Hidden items.",
+            color = FolioSubtle,
+            fontSize = 15.sp,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { dontRemind = !dontRemind }
+                .padding(top = 6.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = dontRemind,
+                onCheckedChange = { dontRemind = it },
+                colors = CheckboxDefaults.colors(
+                    checkedColor = FolioBlue,
+                    uncheckedColor = FolioSubtle,
+                    checkmarkColor = Color.White
+                )
+            )
+            Text("Don't remind me again", color = FolioText, fontSize = 15.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SheetButton("CANCEL", FolioBlue, Modifier.weight(1f), onDismiss)
+            Box(modifier = Modifier.width(1.dp).height(24.dp).background(Color(0xFF444444)))
+            SheetButton("OK", FolioBlue, Modifier.weight(1f)) { onConfirm(dontRemind) }
         }
     }
 }
