@@ -178,6 +178,8 @@ data class PhotoAdjustments(
     val contrast: Float = 1f,
     val highlights: Float = 0f,
     val shadows: Float = 0f,
+    val clarity: Float = 0f,
+    val dehaze: Float = 0f,
     val saturation: Float = 1f,
     val vibrance: Float = 0f,
     val warmth: Float = 0f,
@@ -188,7 +190,12 @@ data class PhotoAdjustments(
     val preset: FilterPreset = FilterPreset.NONE
 ) {
     val needsPixelPass: Boolean
-        get() = highlights != 0f || shadows != 0f || vibrance != 0f || sharpness != 0f
+        get() = highlights != 0f ||
+            shadows != 0f ||
+            clarity != 0f ||
+            dehaze != 0f ||
+            vibrance != 0f ||
+            sharpness != 0f
 }
 
 enum class FilterPreset(val label: String) {
@@ -339,6 +346,12 @@ object InAppPhotoEditor {
         working.getPixels(pixels, 0, w, 0, 0, w, h)
         if (working !== source) working.recycle()
 
+        // 1. Dehaze (Dark Channel Prior atmospheric haze removal / mist addition)
+        if (adj.dehaze != 0f && w >= 2 && h >= 2) {
+            applyDehaze(pixels, w, h, adj.dehaze)
+        }
+
+        // 2. Highlights, Shadows, Vibrance
         val doHighlights = adj.highlights != 0f
         val doShadows = adj.shadows != 0f
         val doVibrance = adj.vibrance != 0f
@@ -388,6 +401,12 @@ object InAppPhotoEditor {
             }
         }
 
+        // 3. Clarity (midtone local contrast)
+        if (adj.clarity != 0f && w >= 3 && h >= 3) {
+            applyClarity(pixels, w, h, adj.clarity)
+        }
+
+        // 4. Sharpness (fine-detail unsharp mask)
         if (adj.sharpness > 0f && w >= 3 && h >= 3) {
             val amount = (adj.sharpness / 100f) * 1.4f
             val copy = pixels.copyOf()
@@ -423,6 +442,231 @@ object InAppPhotoEditor {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         out.setPixels(pixels, 0, w, 0, 0, w, h)
         return out
+    }
+
+    private fun applyDehaze(pixels: IntArray, w: Int, h: Int, dehaze: Float) {
+        val count = w * h
+        // Estimate atmospheric light from the brightest 0.5% of the dark channel
+        val hist = IntArray(256)
+        for (i in 0 until count) {
+            val p = pixels[i]
+            val r = p ushr 16 and 0xFF
+            val g = p ushr 8 and 0xFF
+            val b = p and 0xFF
+            hist[min(r, min(g, b))]++
+        }
+        val topTarget = max(1, count / 200)
+        var acc = 0
+        var threshold = 255
+        for (v in 255 downTo 0) {
+            acc += hist[v]
+            threshold = v
+            if (acc >= topTarget) break
+        }
+
+        var sumR = 0L
+        var sumG = 0L
+        var sumB = 0L
+        var topCount = 0
+        for (i in 0 until count) {
+            val p = pixels[i]
+            val r = p ushr 16 and 0xFF
+            val g = p ushr 8 and 0xFF
+            val b = p and 0xFF
+            if (min(r, min(g, b)) >= threshold) {
+                sumR += r
+                sumG += g
+                sumB += b
+                topCount++
+            }
+        }
+        val ar = if (topCount > 0) (sumR.toFloat() / topCount).coerceIn(200f, 255f) else 240f
+        val ag = if (topCount > 0) (sumG.toFloat() / topCount).coerceIn(200f, 255f) else 240f
+        val ab = if (topCount > 0) (sumB.toFloat() / topCount).coerceIn(200f, 255f) else 240f
+
+        if (dehaze < 0f) {
+            // Negative dehaze: add a smooth atmospheric veil
+            val alpha = (-dehaze / 100f).coerceIn(0f, 1f) * 0.65f
+            val invAlpha = 1f - alpha
+            val addR = ar * alpha
+            val addG = ag * alpha
+            val addB = ab * alpha
+            for (i in 0 until count) {
+                val p = pixels[i]
+                val a = p ushr 24 and 0xFF
+                val r = ((p ushr 16 and 0xFF) * invAlpha + addR).roundToInt().coerceIn(0, 255)
+                val g = ((p ushr 8 and 0xFF) * invAlpha + addG).roundToInt().coerceIn(0, 255)
+                val b = ((p and 0xFF) * invAlpha + addB).roundToInt().coerceIn(0, 255)
+                pixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+            return
+        }
+
+        // Positive dehaze: compute smoothed dark-channel haze map on a downsampled grid
+        val longest = max(w, h)
+        val scale = min(1f, 320f / longest)
+        val dw = (w * scale).roundToInt().coerceAtLeast(2)
+        val dh = (h * scale).roundToInt().coerceAtLeast(2)
+        val smallDark = IntArray(dw * dh)
+        val invAr = 1f / ar
+        val invAg = 1f / ag
+        val invAb = 1f / ab
+
+        for (sy in 0 until dh) {
+            val y = ((sy + 0.5f) * h / dh).toInt().coerceIn(0, h - 1)
+            val row = y * w
+            val dRow = sy * dw
+            for (sx in 0 until dw) {
+                val x = ((sx + 0.5f) * w / dw).toInt().coerceIn(0, w - 1)
+                val p = pixels[row + x]
+                val nr = (p ushr 16 and 0xFF) * invAr
+                val ng = (p ushr 8 and 0xFF) * invAg
+                val nb = (p and 0xFF) * invAb
+                smallDark[dRow + sx] = (min(nr, min(ng, nb)) * 1000f).roundToInt().coerceIn(0, 1000)
+            }
+        }
+
+        val radius = max(2, min(8, min(dw, dh) / 6))
+        val temp = IntArray(dw * dh)
+        repeat(2) {
+            boxBlurScalarHorizontal(smallDark, temp, dw, dh, radius)
+            boxBlurScalarVertical(temp, smallDark, dw, dh, radius)
+        }
+
+        val omega = (dehaze / 100f).coerceIn(0f, 1f) * 0.85f
+        val xScale = (dw - 1).toFloat() / max(1, w - 1)
+        val yScale = (dh - 1).toFloat() / max(1, h - 1)
+
+        for (y in 0 until h) {
+            val fy = y * yScale
+            val y0 = fy.toInt().coerceIn(0, dh - 1)
+            val y1 = min(y0 + 1, dh - 1)
+            val wy = fy - y0
+            val r0 = y0 * dw
+            val r1 = y1 * dw
+            val row = y * w
+            for (x in 0 until w) {
+                val fx = x * xScale
+                val x0 = fx.toInt().coerceIn(0, dw - 1)
+                val x1 = min(x0 + 1, dw - 1)
+                val wx = fx - x0
+
+                val top = smallDark[r0 + x0] + (smallDark[r0 + x1] - smallDark[r0 + x0]) * wx
+                val bot = smallDark[r1 + x0] + (smallDark[r1 + x1] - smallDark[r1 + x0]) * wx
+                val haze = (top + (bot - top) * wy) * 0.001f
+                val t = (1f - omega * haze).coerceAtLeast(0.22f)
+                val invT = 1f / t
+
+                val p = pixels[row + x]
+                val a = p ushr 24 and 0xFF
+                val r = (((p ushr 16 and 0xFF) - ar) * invT + ar).roundToInt().coerceIn(0, 255)
+                val g = (((p ushr 8 and 0xFF) - ag) * invT + ag).roundToInt().coerceIn(0, 255)
+                val b = (((p and 0xFF) - ab) * invT + ab).roundToInt().coerceIn(0, 255)
+                pixels[row + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+    }
+
+    private fun applyClarity(pixels: IntArray, w: Int, h: Int, clarity: Float) {
+        val longest = max(w, h)
+        val scale = min(1f, 512f / longest)
+        val dw = (w * scale).roundToInt().coerceAtLeast(2)
+        val dh = (h * scale).roundToInt().coerceAtLeast(2)
+        val smallLum = IntArray(dw * dh)
+
+        for (sy in 0 until dh) {
+            val y = ((sy + 0.5f) * h / dh).toInt().coerceIn(0, h - 1)
+            val row = y * w
+            val dRow = sy * dw
+            for (sx in 0 until dw) {
+                val x = ((sx + 0.5f) * w / dw).toInt().coerceIn(0, w - 1)
+                val p = pixels[row + x]
+                val r = p ushr 16 and 0xFF
+                val g = p ushr 8 and 0xFF
+                val b = p and 0xFF
+                smallLum[dRow + sx] = (0.299f * r + 0.587f * g + 0.114f * b).roundToInt()
+            }
+        }
+
+        val radius = max(2, min(7, min(dw, dh) / 8))
+        val temp = IntArray(dw * dh)
+        repeat(2) {
+            boxBlurScalarHorizontal(smallLum, temp, dw, dh, radius)
+            boxBlurScalarVertical(temp, smallLum, dw, dh, radius)
+        }
+
+        val strength = (clarity / 100f).coerceIn(-1f, 1f) * 1.15f
+        val xScale = (dw - 1).toFloat() / max(1, w - 1)
+        val yScale = (dh - 1).toFloat() / max(1, h - 1)
+
+        for (y in 0 until h) {
+            val fy = y * yScale
+            val y0 = fy.toInt().coerceIn(0, dh - 1)
+            val y1 = min(y0 + 1, dh - 1)
+            val wy = fy - y0
+            val r0 = y0 * dw
+            val r1 = y1 * dw
+            val row = y * w
+            for (x in 0 until w) {
+                val fx = x * xScale
+                val x0 = fx.toInt().coerceIn(0, dw - 1)
+                val x1 = min(x0 + 1, dw - 1)
+                val wx = fx - x0
+
+                val top = smallLum[r0 + x0] + (smallLum[r0 + x1] - smallLum[r0 + x0]) * wx
+                val bot = smallLum[r1 + x0] + (smallLum[r1 + x1] - smallLum[r1 + x0]) * wx
+                val blurLum = top + (bot - top) * wy
+
+                val p = pixels[row + x]
+                val a = p ushr 24 and 0xFF
+                val r = (p ushr 16 and 0xFF).toFloat()
+                val g = (p ushr 8 and 0xFF).toFloat()
+                val b = (p and 0xFF).toFloat()
+
+                val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                val t = (lum / 255f).coerceIn(0f, 1f)
+                val midWeight = (4f * t * (1f - t)).coerceIn(0.15f, 1f)
+                val delta = (lum - blurLum) * strength * midWeight
+
+                val ri = (r + delta).roundToInt().coerceIn(0, 255)
+                val gi = (g + delta).roundToInt().coerceIn(0, 255)
+                val bi = (b + delta).roundToInt().coerceIn(0, 255)
+                pixels[row + x] = (a shl 24) or (ri shl 16) or (gi shl 8) or bi
+            }
+        }
+    }
+
+    private fun boxBlurScalarHorizontal(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
+        val window = radius * 2 + 1
+        for (y in 0 until h) {
+            val row = y * w
+            var sum = 0
+            for (dx in -radius..radius) {
+                sum += src[row + dx.coerceIn(0, w - 1)]
+            }
+            for (x in 0 until w) {
+                dst[row + x] = sum / window
+                val outVal = src[row + (x - radius).coerceIn(0, w - 1)]
+                val inVal = src[row + (x + radius + 1).coerceIn(0, w - 1)]
+                sum += inVal - outVal
+            }
+        }
+    }
+
+    private fun boxBlurScalarVertical(src: IntArray, dst: IntArray, w: Int, h: Int, radius: Int) {
+        val window = radius * 2 + 1
+        for (x in 0 until w) {
+            var sum = 0
+            for (dy in -radius..radius) {
+                sum += src[dy.coerceIn(0, h - 1) * w + x]
+            }
+            for (y in 0 until h) {
+                dst[y * w + x] = sum / window
+                val outVal = src[(y - radius).coerceIn(0, h - 1) * w + x]
+                val inVal = src[(y + radius + 1).coerceIn(0, h - 1) * w + x]
+                sum += inVal - outVal
+            }
+        }
     }
 
     /**

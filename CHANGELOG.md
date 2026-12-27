@@ -5,6 +5,15 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-27
+
+### Added
+- **Clarity** (midtone local contrast) and **Dehaze** (Dark Channel Prior atmospheric haze removal / mist addition) adjustments in the photo editor.
+- **Exposure** support in local **Mask** adjustments.
+
+### Changed
+- Placed **Exposure**, **Highlights**, **Shadows**, **Clarity**, and **Dehaze** at the front of the photo editor's **Adjust** strip and expanded **Exposure** range to ±2.0 EV.
+
 ## [1.7.1] - 2026-12-26
 
 ### Changed

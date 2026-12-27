@@ -101,11 +101,13 @@ private enum class Adjustment(
     val range: ClosedFloatingPointRange<Float>,
     val defaultValue: Float
 ) {
-    BRIGHTNESS("Brightness", -100f..100f, 0f),
-    EXPOSURE("Exposure", -1.5f..1.5f, 0f),
-    CONTRAST("Contrast", 0.5f..1.5f, 1f),
+    EXPOSURE("Exposure", -2f..2f, 0f),
     HIGHLIGHTS("Highlights", -100f..100f, 0f),
     SHADOWS("Shadows", -100f..100f, 0f),
+    CLARITY("Clarity", -100f..100f, 0f),
+    DEHAZE("Dehaze", -100f..100f, 0f),
+    BRIGHTNESS("Brightness", -100f..100f, 0f),
+    CONTRAST("Contrast", 0.5f..1.5f, 1f),
     SATURATION("Saturation", 0f..2f, 1f),
     VIBRANCE("Vibrance", -100f..100f, 0f),
     WARMTH("Warmth", -100f..100f, 0f),
@@ -115,11 +117,13 @@ private enum class Adjustment(
     VIGNETTE("Vignette", 0f..100f, 0f);
 
     fun read(adj: PhotoAdjustments): Float = when (this) {
-        BRIGHTNESS -> adj.brightness
         EXPOSURE -> adj.exposure
-        CONTRAST -> adj.contrast
         HIGHLIGHTS -> adj.highlights
         SHADOWS -> adj.shadows
+        CLARITY -> adj.clarity
+        DEHAZE -> adj.dehaze
+        BRIGHTNESS -> adj.brightness
+        CONTRAST -> adj.contrast
         SATURATION -> adj.saturation
         VIBRANCE -> adj.vibrance
         WARMTH -> adj.warmth
@@ -130,11 +134,13 @@ private enum class Adjustment(
     }
 
     fun write(adj: PhotoAdjustments, value: Float): PhotoAdjustments = when (this) {
-        BRIGHTNESS -> adj.copy(brightness = value)
         EXPOSURE -> adj.copy(exposure = value)
-        CONTRAST -> adj.copy(contrast = value)
         HIGHLIGHTS -> adj.copy(highlights = value)
         SHADOWS -> adj.copy(shadows = value)
+        CLARITY -> adj.copy(clarity = value)
+        DEHAZE -> adj.copy(dehaze = value)
+        BRIGHTNESS -> adj.copy(brightness = value)
+        CONTRAST -> adj.copy(contrast = value)
         SATURATION -> adj.copy(saturation = value)
         VIBRANCE -> adj.copy(vibrance = value)
         WARMTH -> adj.copy(warmth = value)
@@ -256,7 +262,7 @@ internal fun PhotoEditorScreen(
     var state by remember { mutableStateOf(EditState()) }
     var tool by remember { mutableStateOf(EditTool.CROP) }
     var aspect by remember { mutableStateOf("Custom") }
-    var adjustment by remember { mutableStateOf(Adjustment.BRIGHTNESS) }
+    var adjustment by remember { mutableStateOf(Adjustment.EXPOSURE) }
     var doodleColor by remember { mutableIntStateOf(Color(0xFFF44336).toArgb()) }
     var showColorPalette by remember { mutableStateOf(false) }
     var brush by remember { mutableFloatStateOf(0.015f) }
@@ -282,9 +288,9 @@ internal fun PhotoEditorScreen(
         Aspect("16:9", 16f / 9f)
     )
 
-    // Compute pixel-based tone/sharpness off the main thread
+    // Compute pixel-based tone/clarity/dehaze/sharpness off the main thread
     val toneKey = state.adjustments.run {
-        "${highlights.roundToInt()}_${shadows.roundToInt()}_${vibrance.roundToInt()}_${sharpness.roundToInt()}"
+        "${highlights.roundToInt()}_${shadows.roundToInt()}_${clarity.roundToInt()}_${dehaze.roundToInt()}_${vibrance.roundToInt()}_${sharpness.roundToInt()}"
     }
     val adjustedBitmap by produceState<Bitmap?>(source?.bitmap, source, toneKey) {
         if (source == null) {
@@ -487,8 +493,8 @@ internal fun PhotoEditorScreen(
                         }
                         EditTool.MASK -> {
                             val mask = state.masks.getOrNull(selectedMask)
-                            val maskAdjustments = listOf(Adjustment.BRIGHTNESS, Adjustment.CONTRAST, Adjustment.SATURATION)
-                            val activeMaskAdj = if (adjustment in maskAdjustments) adjustment else Adjustment.BRIGHTNESS
+                            val maskAdjustments = listOf(Adjustment.EXPOSURE, Adjustment.BRIGHTNESS, Adjustment.CONTRAST, Adjustment.SATURATION)
+                            val activeMaskAdj = if (adjustment in maskAdjustments) adjustment else Adjustment.EXPOSURE
                             val maskValues = mask?.adjustments ?: PhotoAdjustments()
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
