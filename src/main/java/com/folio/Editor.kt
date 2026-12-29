@@ -40,8 +40,6 @@ enum class EditorLaunchResult {
 }
 
 object HuaweiEditorBridge {
-    const val PETAL_CLIP_PACKAGE = "com.huawei.videoeditor"
-
     private val huaweiPhotoEditorPackages = listOf(
         "com.huawei.photos",
         "com.android.gallery3d",
@@ -49,7 +47,6 @@ object HuaweiEditorBridge {
     )
 
     private val huaweiVideoEditorPackages = listOf(
-        PETAL_CLIP_PACKAGE,
         "com.huawei.photos",
         "com.android.gallery3d"
     )
@@ -66,59 +63,6 @@ object HuaweiEditorBridge {
             if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
                 return true
             }
-        }
-        return false
-    }
-
-    fun launchHuaweiPhotoEditor(context: Context, item: MediaItem): Boolean {
-        val pm = context.packageManager
-        for (pkg in huaweiPhotoEditorPackages) {
-            val intent = Intent(Intent.ACTION_EDIT).apply {
-                setDataAndType(item.uri, item.mimeType)
-                setPackage(pkg)
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                        Intent.FLAG_ACTIVITY_NEW_TASK
-                )
-            }
-            if (pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-                return try {
-                    context.startActivity(intent)
-                    true
-                } catch (_: Exception) {
-                    continue
-                }
-            }
-        }
-        return false
-    }
-
-    fun launchPetalClip(context: Context, item: MediaItem): Boolean {
-        val pm = context.packageManager
-        val editIntent = Intent(Intent.ACTION_EDIT).apply {
-            setDataAndType(item.uri, item.mimeType)
-            setPackage(PETAL_CLIP_PACKAGE)
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_ACTIVITY_NEW_TASK
-            )
-        }
-        if (pm.resolveActivity(editIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-            if (runCatching { context.startActivity(editIntent) }.isSuccess) return true
-        }
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = item.mimeType
-            putExtra(Intent.EXTRA_STREAM, item.uri)
-            setPackage(PETAL_CLIP_PACKAGE)
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_ACTIVITY_NEW_TASK
-            )
-        }
-        if (pm.resolveActivity(sendIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-            if (runCatching { context.startActivity(sendIntent) }.isSuccess) return true
         }
         return false
     }
@@ -187,7 +131,14 @@ data class PhotoAdjustments(
     val fade: Float = 0f,
     val sharpness: Float = 0f,
     val vignette: Float = 0f,
-    val preset: FilterPreset = FilterPreset.NONE
+    val look: Look = Look.NONE,
+    val lookStrength: Float = 1f,
+    val whites: Float = 0f,
+    val blacks: Float = 0f,
+    val grain: Float = 0f,
+    val hue: Float = 0f,
+    val curves: ToneCurves = ToneCurves(),
+    val hsl: HslMix = HslMix()
 ) {
     val needsPixelPass: Boolean
         get() = highlights != 0f ||
@@ -195,15 +146,15 @@ data class PhotoAdjustments(
             clarity != 0f ||
             dehaze != 0f ||
             vibrance != 0f ||
-            sharpness != 0f
-}
+            sharpness != 0f ||
+            whites != 0f ||
+            blacks != 0f ||
+            grain != 0f ||
+            !curves.isIdentity ||
+            !hsl.isZero
 
-enum class FilterPreset(val label: String) {
-    NONE("Original"),
-    VIVID("Vivid"),
-    WARM("Warm"),
-    COOL("Cool"),
-    MONO("Mono")
+    val pixelKey: List<Any>
+        get() = listOf(highlights, shadows, clarity, dehaze, vibrance, sharpness, whites, blacks, grain, curves, hsl)
 }
 
 internal enum class BlurMode(val label: String) {
@@ -219,7 +170,7 @@ object InAppPhotoEditor {
 
         // Saturation
         val sat = ColorMatrix().apply {
-            setSaturation(if (adj.preset == FilterPreset.MONO) 0f else adj.saturation)
+            setSaturation(adj.saturation)
         }
         cm.postConcat(sat)
 
@@ -298,37 +249,25 @@ object InAppPhotoEditor {
             )
         }
 
-        // Preset tint
-        when (adj.preset) {
-            FilterPreset.VIVID -> {
-                cm.postConcat(ColorMatrix().apply { setSaturation(1.35f) })
-            }
-            FilterPreset.WARM -> {
-                cm.postConcat(
-                    ColorMatrix(
-                        floatArrayOf(
-                            1.08f, 0f, 0f, 0f, 8f,
-                            0f, 1.02f, 0f, 0f, 2f,
-                            0f, 0f, 0.90f, 0f, -6f,
-                            0f, 0f, 0f, 1f, 0f
-                        )
+        if (adj.hue != 0f) {
+            val angle = adj.hue / 180f * Math.PI.toFloat()
+            val c = cos(angle)
+            val n = sin(angle)
+            val r = 0.213f
+            val g = 0.715f
+            val bl = 0.072f
+            cm.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        r + c * (1 - r) - n * r, g - c * g - n * g, bl - c * bl + n * (1 - bl), 0f, 0f,
+                        r - c * r + n * 0.143f, g + c * (1 - g) + n * 0.140f, bl - c * bl - n * 0.283f, 0f, 0f,
+                        r - c * r - n * (1 - r), g - c * g + n * g, bl + c * (1 - bl) + n * bl, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
                     )
                 )
-            }
-            FilterPreset.COOL -> {
-                cm.postConcat(
-                    ColorMatrix(
-                        floatArrayOf(
-                            0.92f, 0f, 0f, 0f, -4f,
-                            0f, 1.01f, 0f, 0f, 0f,
-                            0f, 0f, 1.12f, 0f, 10f,
-                            0f, 0f, 0f, 1f, 0f
-                        )
-                    )
-                )
-            }
-            else -> Unit
+            )
         }
+        if (adj.look != Look.NONE) cm.postConcat(ColorMatrix(adj.look.matrix(adj.lookStrength)))
         return cm
     }
 
@@ -401,6 +340,9 @@ object InAppPhotoEditor {
             }
         }
 
+        applyLevelsAndCurves(pixels, adj.whites, adj.blacks, adj.curves)
+        applyHslMix(pixels, adj.hsl)
+
         // 3. Clarity (midtone local contrast)
         if (adj.clarity != 0f && w >= 3 && h >= 3) {
             applyClarity(pixels, w, h, adj.clarity)
@@ -438,6 +380,8 @@ object InAppPhotoEditor {
                 }
             }
         }
+
+        applyGrain(pixels, w, h, adj.grain)
 
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         out.setPixels(pixels, 0, w, 0, 0, w, h)
@@ -797,9 +741,11 @@ internal data class EditState(
     val blurFocusRadius: Float = 0.35f,
     val blurCenterX: Float = 0.5f,
     val blurCenterY: Float = 0.5f,
-    val blurStrokes: List<BlurStroke> = emptyList()
+    val blurStrokes: List<BlurStroke> = emptyList(),
+    val layers: List<OverlayItem> = emptyList()
 ) {
     fun rotatedLeft(): EditState = copy(
+        layers = layers.map { it.copy(x = it.y, y = 1f - it.x, rotation = it.rotation - 90f) },
         turns = (turns + 3) % 4,
         crop = CropRect(crop.top, 1f - crop.right, crop.bottom, 1f - crop.left),
         strokes = strokes.map { stroke -> stroke.copy(points = stroke.points.map { EditPoint(it.y, 1f - it.x) }) },
@@ -814,6 +760,7 @@ internal data class EditState(
     )
 
     fun mirrored(): EditState = copy(
+        layers = layers.map { it.copy(x = 1f - it.x, rotation = -it.rotation) },
         turns = (4 - turns) % 4,
         flipped = !flipped,
         angle = -angle,
@@ -1081,7 +1028,13 @@ internal object PhotoExport {
         runCatching { copyTags(source, ExifInterface(file), details, location) }
     }
 
-    suspend fun save(context: Context, item: MediaItem, state: EditState, replace: Boolean): Result<Uri> =
+    suspend fun save(
+        context: Context,
+        item: MediaItem,
+        state: EditState,
+        replace: Boolean,
+        options: SaveOptions = SaveOptions()
+    ): Result<Uri> =
         withContext(Dispatchers.IO) {
             var created: Uri? = null
             try {
@@ -1120,13 +1073,31 @@ internal object PhotoExport {
                     blurredBitmap = blurred,
                     brushBlurredBitmap = brushBlur
                 )
+                if (state.layers.isNotEmpty()) {
+                    canvas.save()
+                    canvas.translate(left.toFloat(), top.toFloat())
+                    OverlayPainter(context).draw(canvas, width, height, state.layers, 0L)
+                    canvas.restore()
+                }
 
                 if (brushBlur != null && brushBlur !== adjusted && brushBlur !== blurred) brushBlur.recycle()
                 if (blurred != null && blurred !== adjusted) blurred.recycle()
                 if (adjusted !== raw) adjusted.recycle()
                 raw.recycle()
 
-                val png = item.mimeType == "image/png"
+                val scale = if (options.maxSide > 0) min(1f, options.maxSide.toFloat() / max(width, height)) else 1f
+                val finished = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        output,
+                        (width * scale).roundToInt().coerceAtLeast(1),
+                        (height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    ).also { output.recycle() }
+                } else {
+                    output
+                }
+                val format = if (options.format != ImageFormat.AUTO) options.format
+                else if (item.mimeType == "image/png") ImageFormat.PNG else ImageFormat.JPEG
                 val original = item.relativePath
                 val directory = if (replace && (original.startsWith("DCIM/") || original.startsWith("Pictures/"))) {
                     original
@@ -1134,8 +1105,8 @@ internal object PhotoExport {
                     "${Environment.DIRECTORY_PICTURES}/Folio/Edited/"
                 }
                 val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, item.name.substringBeforeLast('.') + if (png) ".png" else ".jpg")
-                    put(MediaStore.Images.Media.MIME_TYPE, if (png) "image/png" else "image/jpeg")
+                    put(MediaStore.Images.Media.DISPLAY_NAME, item.name.substringBeforeLast('.') + "." + format.extension)
+                    put(MediaStore.Images.Media.MIME_TYPE, format.mime)
                     put(MediaStore.Images.Media.RELATIVE_PATH, directory)
                     put(MediaStore.Images.Media.DATE_TAKEN, item.timeMs)
                     put(MediaStore.Images.Media.IS_PENDING, 1)
@@ -1145,9 +1116,14 @@ internal object PhotoExport {
                     ?: error("Failed to create the new photo")
                 created = uri
                 resolver.openOutputStream(uri)?.use {
-                    check(output.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 95, it))
+                    val codec = when (format) {
+                        ImageFormat.PNG -> Bitmap.CompressFormat.PNG
+                        ImageFormat.WEBP -> Bitmap.CompressFormat.WEBP_LOSSY
+                        else -> Bitmap.CompressFormat.JPEG
+                    }
+                    check(finished.compress(codec, options.quality, it))
                 } ?: error("Failed to write the new photo")
-                output.recycle()
+                finished.recycle()
                 readExif(context, item.uri)?.let { exif ->
                     runCatching {
                         resolver.openFileDescriptor(uri, "rw")?.use {
