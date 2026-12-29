@@ -208,7 +208,8 @@ internal object AlbumPrefs {
         if (matched != null) {
             return album.copy(coverUri = matched.uri, hasCustomCover = true)
         }
-        val latest = album.items.maxByOrNull { it.timeMs }?.uri ?: album.coverUri
+        val photos = if (album.bucketId == ALL_PHOTOS_ALBUM_ID) album.items.filterNot { it.isVideo } else emptyList()
+        val latest = (photos.ifEmpty { album.items }).maxByOrNull { it.timeMs }?.uri ?: album.coverUri
         return album.copy(coverUri = latest, hasCustomCover = false)
     }
 
@@ -487,18 +488,13 @@ private fun AlbumCard(
                 .clip(shape)
                 .background(FolioField)
         ) {
-            val rows = if (compact) 4 else 3
-            if (album.bucketId == ALL_PHOTOS_ALBUM_ID && !album.hasCustomCover && album.items.size >= 4 * rows) {
-                Mosaic(album.items, 4, rows, imageLoader)
-            } else {
-                AsyncImage(
-                    model = album.coverUri,
-                    imageLoader = imageLoader,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            AsyncImage(
+                model = album.coverUri,
+                imageLoader = imageLoader,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
             if (!compact) {
                 Box(
                     modifier = Modifier
@@ -528,25 +524,6 @@ private fun AlbumCard(
             Text(formatCount(album.count), color = FolioSubtle, fontSize = 14.sp)
         }
         if (hasMenu) AlbumMenu(menuOpen, { menuOpen = false }, onChangeCover, onHide)
-    }
-}
-
-@Composable
-private fun Mosaic(items: List<MediaItem>, columns: Int, rows: Int, imageLoader: ImageLoader) {
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
-        repeat(rows) { row ->
-            Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(1.5.dp)) {
-                repeat(columns) { column ->
-                    AsyncImage(
-                        model = items[row * columns + column].uri,
-                        imageLoader = imageLoader,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.weight(1f).fillMaxHeight()
-                    )
-                }
-            }
-        }
     }
 }
 

@@ -239,6 +239,7 @@ private fun FolioApp(activity: FragmentActivity) {
     var viewer by remember { mutableStateOf<ViewerSession?>(null) }
     var viewerFocus by remember { mutableStateOf<Long?>(null) }
     var editItem by remember { mutableStateOf<MediaItem?>(null) }
+    var videoSeed by remember { mutableStateOf<List<MediaItem>?>(null) }
     var shareItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var compareItems by remember { mutableStateOf<List<MediaItem>?>(null) }
     var createSeed by remember { mutableStateOf<List<Long>>(emptyList()) }
@@ -557,25 +558,13 @@ private fun FolioApp(activity: FragmentActivity) {
         authenticateVault { open(Page.Hidden) }
     }
 
-    fun launchVideoEditor() {
-        val intent = context.packageManager.getLaunchIntentForPackage(HuaweiEditorBridge.PETAL_CLIP_PACKAGE)
-        if (intent != null) {
-            context.startActivity(intent)
-        } else {
-            Toast.makeText(context, "Petal Clip is not installed", Toast.LENGTH_SHORT).show()
-        }
+    fun editMedia(item: MediaItem) {
+        if (item.isVideo) videoSeed = listOf(item) else editItem = item
     }
 
-    fun editMedia(item: MediaItem) {
-        if (item.isVideo) {
-            if (!HuaweiEditorBridge.launchPetalClip(context, item)) {
-                Toast.makeText(context, "Petal Clip is not installed", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            if (!HuaweiEditorBridge.launchHuaweiPhotoEditor(context, item)) {
-                editItem = item
-            }
-        }
+    fun createVideoFromSelected() {
+        videoSeed = selectedMedia()
+        exitSelection()
     }
 
     BackHandler(enabled = pages.isNotEmpty() || selecting) {
@@ -701,6 +690,7 @@ private fun FolioApp(activity: FragmentActivity) {
                     "Create",
                     enabled = any,
                     menu = listOf(
+                        "Video" to { createVideoFromSelected() },
                         "Collage" to { createFromSelected(Page.Collage) },
                         "Story" to { createFromSelected(Page.Story) }
                     )
@@ -805,7 +795,7 @@ private fun FolioApp(activity: FragmentActivity) {
                                 createSeed = emptyList()
                                 open(Page.Story)
                             },
-                            onClip = { launchVideoEditor() },
+                            onClip = { videoSeed = emptyList() },
                             onCollage = {
                                 createSeed = emptyList()
                                 open(Page.Collage)
@@ -1185,7 +1175,6 @@ private fun FolioApp(activity: FragmentActivity) {
                     launchIntentSender(MediaRepository.createFavoriteIntentSender(context, listOf(item.uri), favourite))
                 },
                 onEdit = { item -> editMedia(item) },
-                onInAppEdit = { item -> editItem = item },
                 onExternalEdit = { openExternalEditor(it) },
                 onDelete = { requestDelete(listOf(it)) },
                 onToggleHide = { item ->
@@ -1205,6 +1194,16 @@ private fun FolioApp(activity: FragmentActivity) {
     compareItems?.let { compared ->
         BackHandler { compareItems = null }
         CompareScreen(compared, imageLoader) { compareItems = null }
+    }
+
+    videoSeed?.let { seed ->
+        VideoEditorScreen(
+            seed = seed,
+            library = visibleMedia,
+            imageLoader = imageLoader,
+            onClose = { videoSeed = null },
+            onExported = { reloadAll() }
+        )
     }
 
     editItem?.let { target ->

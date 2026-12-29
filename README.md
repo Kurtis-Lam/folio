@@ -5,8 +5,9 @@ A clean, modern Android photo and video gallery built with Jetpack Compose and M
 ## Features
 
 - **Timeline & Albums** — Browse photos and videos in a fast grid, view full-screen, play slideshows, and manage Trash via `MediaStore`.
-- **Photo Editor** — Crop, straighten, rotate, mirror, auto retouch, adjust, filter, doodle and mosaic, then save a copy or replace the original.
-- **Huawei Editor Integration** — Videos open in Huawei's editor or a system `ACTION_EDIT` editor, and photos can be sent there from **More**.
+- **Photo Editor** — Crop, straighten, rotate, mirror, auto enhance, adjust, curves, HSL, filters, masks, text and stickers, doodle and mosaic, then save a copy or replace the original.
+- **Video Editor** — Multi-clip timeline with speed curves, transitions, effects, filters, chroma key, masks, text, stickers, picture-in-picture, music, voiceover and captions; exports MP4 or GIF to `Movies/Folio` or `Pictures/Folio`.
+- **Other Editors** — Photos and videos can also be sent to the phone's own editors from **More**.
 - **Selection & Sharing** — Multi-select, compare, create, share with privacy options, copy and print.
 - **Extract Text** — On-device ML Kit text recognition (Latin and Chinese).
 - **AI Search & Face Grouping** — 100% on-device photo labeling (ML Kit Image Labeling) and face clustering into named People groups (ML Kit Face Detection).

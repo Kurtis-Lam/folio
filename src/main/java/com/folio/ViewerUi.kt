@@ -197,7 +197,6 @@ internal fun ViewerScreen(
     onShare: (MediaItem) -> Unit,
     onToggleFavourite: (MediaItem, Boolean) -> Unit,
     onEdit: (MediaItem) -> Unit,
-    onInAppEdit: (MediaItem) -> Unit,
     onExternalEdit: (MediaItem) -> Unit,
     onDelete: (MediaItem) -> Unit,
     onToggleHide: (MediaItem) -> Unit
@@ -471,10 +470,6 @@ internal fun ViewerScreen(
                                 videoPaused = true
                                 onToggleHide(current)
                             },
-                            onInAppEdit = {
-                                videoPaused = true
-                                onInAppEdit(current)
-                            },
                             onExternalEdit = {
                                 videoPaused = true
                                 onExternalEdit(current)
@@ -516,7 +511,6 @@ private fun ViewerActions(
     onDelete: () -> Unit,
     onSlideshow: () -> Unit,
     onToggleHide: () -> Unit,
-    onInAppEdit: () -> Unit,
     onExternalEdit: () -> Unit
 ) {
     val burst = remember { Animatable(1f) }
@@ -573,7 +567,6 @@ private fun ViewerActions(
                 menu = buildList {
                     add("Slideshow" to onSlideshow)
                     add((if (hidden) "Unhide" else "Hide") to onToggleHide)
-                    if (!item.isVideo) add("Edit in Folio" to onInAppEdit)
                     add("Open in another editor" to onExternalEdit)
                 }
             )
