@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,11 +36,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Compare
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +75,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -76,6 +89,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -84,14 +98,18 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class EditTool(val label: String, val glyph: Glyph) {
+private enum class EditTool(val label: String, val glyph: Glyph? = null, val icon: ImageVector? = null) {
     CROP("Crop", Glyph.CROP),
     ADJUST("Adjust", Glyph.ADJUST),
-    MASK("Mask", Glyph.MASK),
     FILTER("Filter", Glyph.FILTER),
+    CURVES("Curves", icon = Icons.AutoMirrored.Rounded.ShowChart),
+    HSL("HSL", icon = Icons.Rounded.Palette),
+    TEXT("Text", icon = Icons.Rounded.TextFields),
+    MASK("Mask", Glyph.MASK),
     DOODLE("Doodle", Glyph.DOODLE),
     BLUR("Blur", Glyph.BLUR)
 }
@@ -114,7 +132,11 @@ private enum class Adjustment(
     TINT("Tint", -100f..100f, 0f),
     FADE("Fade", 0f..100f, 0f),
     SHARPNESS("Sharpness", 0f..100f, 0f),
-    VIGNETTE("Vignette", 0f..100f, 0f);
+    VIGNETTE("Vignette", 0f..100f, 0f),
+    WHITES("Whites", -100f..100f, 0f),
+    BLACKS("Blacks", -100f..100f, 0f),
+    HUE("Hue", -180f..180f, 0f),
+    GRAIN("Grain", 0f..100f, 0f);
 
     fun read(adj: PhotoAdjustments): Float = when (this) {
         EXPOSURE -> adj.exposure
@@ -131,6 +153,10 @@ private enum class Adjustment(
         FADE -> adj.fade
         SHARPNESS -> adj.sharpness
         VIGNETTE -> adj.vignette
+        WHITES -> adj.whites
+        BLACKS -> adj.blacks
+        HUE -> adj.hue
+        GRAIN -> adj.grain
     }
 
     fun write(adj: PhotoAdjustments, value: Float): PhotoAdjustments = when (this) {
@@ -148,6 +174,10 @@ private enum class Adjustment(
         FADE -> adj.copy(fade = value)
         SHARPNESS -> adj.copy(sharpness = value)
         VIGNETTE -> adj.copy(vignette = value)
+        WHITES -> adj.copy(whites = value)
+        BLACKS -> adj.copy(blacks = value)
+        HUE -> adj.copy(hue = value)
+        GRAIN -> adj.copy(grain = value)
     }
 
     fun isModified(adj: PhotoAdjustments): Boolean = abs(read(adj) - defaultValue) > 0.005f
@@ -155,7 +185,8 @@ private enum class Adjustment(
     fun format(value: Float): String = when (this) {
         EXPOSURE -> String.format(Locale.US, "%+.2f EV", value)
         CONTRAST, SATURATION -> String.format(Locale.US, "%+.0f", (value - 1f) * 100f)
-        FADE, SHARPNESS, VIGNETTE -> String.format(Locale.US, "%.0f%%", value)
+        FADE, SHARPNESS, VIGNETTE, GRAIN -> String.format(Locale.US, "%.0f%%", value)
+        HUE -> String.format(Locale.US, "%+.0f°", value)
         else -> String.format(Locale.US, "%+.0f", value)
     }
 }
@@ -272,6 +303,39 @@ internal fun PhotoEditorScreen(
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmSave by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var saveOptions by remember { mutableStateOf(SaveOptions()) }
+    var comparing by remember { mutableStateOf(false) }
+    var showHistogram by remember { mutableStateOf(false) }
+    var curveChannel by remember { mutableStateOf(CurveChannel.MASTER) }
+    var hslBand by remember { mutableStateOf(HslBand.RED) }
+    var selectedLayer by remember { mutableStateOf(-1L) }
+    val history = remember { History(EditState()) }
+    var revision by remember { mutableIntStateOf(0) }
+    val painter = remember { OverlayPainter(context) }
+
+    LaunchedEffect(state) {
+        delay(350)
+        history.push(state)
+        revision++
+    }
+
+    fun undo() {
+        history.push(state)
+        state = history.undo()
+        aspect = "Custom"
+        selectedMask = selectedMask.coerceAtMost(state.masks.lastIndex)
+        revision++
+    }
+
+    fun redo() {
+        if (state != history.current) return
+        state = history.redo()
+        aspect = "Custom"
+        revision++
+    }
+
+    val canUndo = revision.let { history.canUndo || state != history.current }
+    val canRedo = revision.let { history.canRedo && state == history.current }
 
     val changed = state != EditState()
     val source = loaded?.getOrNull()
@@ -289,9 +353,7 @@ internal fun PhotoEditorScreen(
     )
 
     // Compute pixel-based tone/clarity/dehaze/sharpness off the main thread
-    val toneKey = state.adjustments.run {
-        "${highlights.roundToInt()}_${shadows.roundToInt()}_${clarity.roundToInt()}_${dehaze.roundToInt()}_${vibrance.roundToInt()}_${sharpness.roundToInt()}"
-    }
+    val toneKey = state.adjustments.pixelKey
     val adjustedBitmap by produceState<Bitmap?>(source?.bitmap, source, toneKey) {
         if (source == null) {
             value = null
@@ -341,7 +403,7 @@ internal fun PhotoEditorScreen(
         confirmSave = false
         saving = true
         scope.launch {
-            val result = PhotoExport.save(context, item, state, replace)
+            val result = PhotoExport.save(context, item, state, replace, saveOptions)
             saving = false
             result.onSuccess { onSaved(it, replace) }
                 .onFailure { Toast.makeText(context, "Save failed: ${it.message}", Toast.LENGTH_LONG).show() }
@@ -350,9 +412,71 @@ internal fun PhotoEditorScreen(
 
     BackHandler { close() }
 
+    val histogram by produceState<Histogram?>(null, source, adjustedBitmap, state, showHistogram, tool) {
+        if (source == null || !(showHistogram || tool == EditTool.CURVES)) {
+            value = null
+            return@produceState
+        }
+        delay(120)
+        val current = state
+        val base = adjustedBitmap
+        value = withContext(Dispatchers.Default) {
+            val width = source.frameWidth(current)
+            val height = source.frameHeight(current)
+            val scale = 220f / max(width, height)
+            val small = Bitmap.createBitmap(
+                (width * scale).toInt().coerceAtLeast(1),
+                (height * scale).toInt().coerceAtLeast(1),
+                Bitmap.Config.ARGB_8888
+            )
+            val canvas = android.graphics.Canvas(small)
+            canvas.scale(scale, scale)
+            PhotoRenderer.draw(canvas, source, current, adjustedBitmap = base)
+            val pixels = IntArray(small.width * small.height)
+            small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+            small.recycle()
+            histogramOf(pixels)
+        }
+    }
+
+    fun autoTune() {
+        val bitmap = source?.bitmap ?: return
+        scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                val small = Bitmap.createScaledBitmap(bitmap, 256, (256f * bitmap.height / bitmap.width).toInt().coerceAtLeast(1), true)
+                val pixels = IntArray(small.width * small.height)
+                small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+                autoEnhance(pixels)
+            }
+            state = state.copy(
+                adjustments = state.adjustments.copy(
+                    exposure = result.exposure, contrast = result.contrast, whites = result.whites, blacks = result.blacks,
+                    shadows = result.shadows, warmth = result.warmth, tint = result.tint, vibrance = result.vibrance
+                )
+            )
+        }
+    }
+
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
-        Column {
+        Column(Modifier.imePadding()) {
             HeaderBar(title = "Edit", navigation = { HeaderAction(Glyph.BACK, "Back") { close() } }) {
+                BarIcon(Icons.AutoMirrored.Rounded.Undo, "Undo", enabled = canUndo) { undo() }
+                BarIcon(Icons.AutoMirrored.Rounded.Redo, "Redo", enabled = canRedo) { redo() }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .pointerInput(Unit) {
+                            detectTapGestures(onPress = {
+                                comparing = true
+                                tryAwaitRelease()
+                                comparing = false
+                            })
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Compare, "Hold to see the original", tint = if (comparing) FolioBlue else FolioText)
+                }
                 Box(
                     modifier = Modifier
                         .size(48.dp)
@@ -365,13 +489,17 @@ internal fun PhotoEditorScreen(
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center) {
                 if (source != null) {
+                    val original = EditState(turns = state.turns, flipped = state.flipped, angle = state.angle, crop = state.crop)
                     EditCanvas(
                         source = source,
-                        adjustedBitmap = adjustedBitmap,
-                        blurredBitmap = blurredBitmap,
-                        brushBlurredBitmap = brushBlurredBitmap,
-                        state = state,
+                        adjustedBitmap = if (comparing) source.bitmap else adjustedBitmap,
+                        blurredBitmap = if (comparing) null else blurredBitmap,
+                        brushBlurredBitmap = if (comparing) null else brushBlurredBitmap,
+                        state = if (comparing) original else state,
                         tool = tool,
+                        painter = painter,
+                        selectedLayer = selectedLayer,
+                        onSelectLayer = { selectedLayer = it },
                         ratio = aspects.firstOrNull { it.label == aspect }?.ratio,
                         brushColor = doodleColor,
                         brushWidth = if (tool == EditTool.BLUR) blurBrush else brush,
@@ -379,6 +507,22 @@ internal fun PhotoEditorScreen(
                         selectedMask = selectedMask,
                         onChange = { state = it }
                     )
+                    if (tool == EditTool.CURVES && !comparing) {
+                        CurveEditor(
+                            curves = state.adjustments.curves,
+                            channel = curveChannel,
+                            histogram = histogram,
+                            onChange = { state = state.copy(adjustments = state.adjustments.copy(curves = it)) },
+                            modifier = Modifier.fillMaxSize().padding(12.dp)
+                        )
+                    }
+                    val bars = histogram
+                    if (showHistogram && bars != null && tool != EditTool.CURVES) {
+                        HistogramView(bars, Modifier.align(Alignment.TopStart).padding(10.dp).size(width = 120.dp, height = 70.dp))
+                    }
+                    if (comparing) {
+                        Text("Original", color = Color.White, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopCenter).padding(8.dp))
+                    }
                 } else if (loaded != null) {
                     Text("Can't open this photo", color = FolioSubtle)
                 } else {
@@ -387,7 +531,7 @@ internal fun PhotoEditorScreen(
                 if (saving) CircularProgressIndicator()
             }
             Column(
-                modifier = Modifier.fillMaxWidth().height(176.dp),
+                modifier = Modifier.fillMaxWidth().height(if (tool == EditTool.HSL || tool == EditTool.TEXT) 212.dp else 176.dp),
                 verticalArrangement = Arrangement.Bottom,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -434,16 +578,19 @@ internal fun PhotoEditorScreen(
                             val modified = adjustment.isModified(values)
                             val anyModified = Adjustment.entries.any { it.isModified(values) }
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
                                     "${adjustment.label}  ${adjustment.format(currentVal)}",
                                     color = FolioText,
-                                    fontSize = 13.sp
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     if (modified) {
                                         Text(
                                             "Reset",
@@ -454,13 +601,20 @@ internal fun PhotoEditorScreen(
                                             }
                                         )
                                     }
+                                    Text("Auto", color = FolioBlue, fontSize = 13.sp, modifier = Modifier.clickable { autoTune() })
+                                    Text(
+                                        "Histogram",
+                                        color = if (showHistogram) FolioBlue else FolioSubtle,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.clickable { showHistogram = !showHistogram }
+                                    )
                                     if (anyModified) {
                                         Text(
                                             "Reset all",
                                             color = FolioSubtle,
                                             fontSize = 13.sp,
                                             modifier = Modifier.clickable {
-                                                state = state.copy(adjustments = PhotoAdjustments(preset = values.preset))
+                                                state = state.copy(adjustments = PhotoAdjustments(look = values.look, lookStrength = values.lookStrength))
                                             }
                                         )
                                     }
@@ -555,8 +709,30 @@ internal fun PhotoEditorScreen(
                                 }
                             }
                         }
-                        EditTool.FILTER -> FilterStrip(source, state.adjustments.preset) {
-                            state = state.copy(adjustments = state.adjustments.copy(preset = it))
+                        EditTool.FILTER -> {
+                            val values = state.adjustments
+                            if (values.look != Look.NONE) {
+                                Slider(
+                                    value = values.lookStrength,
+                                    onValueChange = { state = state.copy(adjustments = state.adjustments.copy(lookStrength = it)) },
+                                    modifier = Modifier.padding(horizontal = 32.dp)
+                                )
+                            }
+                            FilterStrip(source, values.look) {
+                                state = state.copy(adjustments = state.adjustments.copy(look = it, lookStrength = 1f))
+                            }
+                        }
+                        EditTool.CURVES -> CurveControls(
+                            curves = state.adjustments.curves,
+                            channel = curveChannel,
+                            onChannel = { curveChannel = it },
+                            onChange = { state = state.copy(adjustments = state.adjustments.copy(curves = it)) }
+                        )
+                        EditTool.HSL -> HslControls(state.adjustments.hsl, hslBand, { hslBand = it }) {
+                            state = state.copy(adjustments = state.adjustments.copy(hsl = it))
+                        }
+                        EditTool.TEXT -> LayerControls(state.layers, selectedLayer, { selectedLayer = it }) {
+                            state = state.copy(layers = it)
                         }
                         EditTool.DOODLE -> {
                             val isPresetColor = doodleColors.any { it.toArgb() == doodleColor }
@@ -731,20 +907,24 @@ internal fun PhotoEditorScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 EditTool.entries.forEach { option ->
                     val tint = if (tool == option) FolioBlue else FolioText
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .width(64.dp)
                             .height(60.dp)
                             .clickable(role = Role.Tab) { tool = option },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        GlyphIcon(option.glyph, tint, Modifier.size(22.dp))
+                        val glyph = option.glyph
+                        val vector = option.icon
+                        if (glyph != null) GlyphIcon(glyph, tint, Modifier.size(22.dp))
+                        else if (vector != null) Icon(vector, null, tint = tint, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.height(5.dp))
                         Text(option.label, color = tint, fontSize = 11.sp, maxLines = 1)
                     }
@@ -779,6 +959,7 @@ internal fun PhotoEditorScreen(
                 fontSize = 15.sp,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
             )
+            SaveOptionsPicker(saveOptions) { saveOptions = it }
             SheetButton("SAVE AS NEW", FolioBlue, Modifier.fillMaxWidth()) { save(false) }
             SheetButton("REPLACE ORIGINAL", FolioBlue, Modifier.fillMaxWidth()) { save(true) }
             SheetButton("CANCEL", FolioBlue, Modifier.fillMaxWidth()) { confirmSave = false }
@@ -794,6 +975,9 @@ private fun EditCanvas(
     brushBlurredBitmap: Bitmap?,
     state: EditState,
     tool: EditTool,
+    painter: OverlayPainter,
+    selectedLayer: Long,
+    onSelectLayer: (Long) -> Unit,
     ratio: Float?,
     brushColor: Int,
     brushWidth: Float,
@@ -808,8 +992,42 @@ private fun EditCanvas(
     val currentMaskWidth by rememberUpdatedState(maskWidth)
     val currentMask by rememberUpdatedState(selectedMask)
     val change by rememberUpdatedState(onChange)
+    val currentLayer by rememberUpdatedState(selectedLayer)
+    val selectLayer by rememberUpdatedState(onSelectLayer)
 
     val input = when {
+        tool == EditTool.TEXT -> Modifier
+            .pointerInput(source) {
+                detectTapGestures { position ->
+                    val frameWidth = source.frameWidth(current)
+                    val frameHeight = source.frameHeight(current)
+                    val view = viewport(size.width.toFloat(), size.height.toFloat(), 18.dp.toPx(), frameWidth, frameHeight, current.crop)
+                    val rect = view.rect(current.crop, frameWidth, frameHeight)
+                    val hit = current.layers.lastOrNull {
+                        painter.bounds(it, rect.width.roundToInt(), rect.height.roundToInt())
+                            .contains(position.x - rect.left, position.y - rect.top)
+                    }
+                    selectLayer(hit?.id ?: -1L)
+                }
+            }
+            .pointerInput(source) {
+                detectTransformGestures { _, pan, zoom, turn ->
+                    val id = currentLayer
+                    if (current.layers.none { it.id == id }) return@detectTransformGestures
+                    val frameWidth = source.frameWidth(current)
+                    val frameHeight = source.frameHeight(current)
+                    val view = viewport(size.width.toFloat(), size.height.toFloat(), 18.dp.toPx(), frameWidth, frameHeight, current.crop)
+                    val rect = view.rect(current.crop, frameWidth, frameHeight)
+                    change(current.copy(layers = current.layers.map {
+                        if (it.id != id) it else it.copy(
+                            x = (it.x + pan.x / rect.width).coerceIn(0f, 1f),
+                            y = (it.y + pan.y / rect.height).coerceIn(0f, 1f),
+                            size = (it.size * zoom).coerceIn(0.02f, 1.5f),
+                            rotation = it.rotation + turn
+                        )
+                    }))
+                }
+            }
         tool == EditTool.CROP -> Modifier.pointerInput(source) {
             var grip: Grip? = null
             var working = CropRect()
@@ -968,6 +1186,27 @@ private fun EditCanvas(
                 brushBlurredBitmap = brushBlurredBitmap
             )
             native.restore()
+            if (!cropping && state.layers.isNotEmpty()) {
+                val rect = view.rect(state.crop, frameWidth, frameHeight)
+                native.save()
+                native.translate(rect.left, rect.top)
+                native.clipRect(0f, 0f, rect.width, rect.height)
+                painter.draw(native, rect.width.roundToInt(), rect.height.roundToInt(), state.layers, 0L)
+                native.restore()
+            }
+        }
+
+        if (tool == EditTool.TEXT) {
+            val rect = view.rect(state.crop, frameWidth, frameHeight)
+            state.layers.firstOrNull { it.id == selectedLayer }?.let { layer ->
+                val box = painter.bounds(layer, rect.width.roundToInt(), rect.height.roundToInt())
+                drawRect(
+                    Color.White,
+                    topLeft = Offset(rect.left + box.left - 6f, rect.top + box.top - 6f),
+                    size = Size(box.width() + 12f, box.height() + 12f),
+                    style = Stroke(2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f)))
+                )
+            }
         }
 
         // Show active local adjustment mask overlay
@@ -1343,7 +1582,7 @@ private fun AdjustmentPill(label: String, selected: Boolean, modified: Boolean, 
 }
 
 @Composable
-private fun FilterStrip(source: EditSource, selected: FilterPreset, onSelect: (FilterPreset) -> Unit) {
+private fun FilterStrip(source: EditSource, selected: Look, onSelect: (Look) -> Unit) {
     val thumbnail = remember(source) {
         val bitmap = source.bitmap
         val scale = 160f / maxOf(bitmap.width, bitmap.height)
@@ -1358,14 +1597,14 @@ private fun FilterStrip(source: EditSource, selected: FilterPreset, onSelect: (F
         modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        FilterPreset.entries.forEach { preset ->
+        Look.entries.forEach { preset ->
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onSelect(preset) }) {
                 Image(
                     bitmap = thumbnail,
                     contentDescription = preset.label,
                     contentScale = ContentScale.Crop,
                     colorFilter = ColorFilter.colorMatrix(
-                        ColorMatrix(InAppPhotoEditor.buildColorMatrix(PhotoAdjustments(preset = preset)).array)
+                        ColorMatrix(preset.matrix())
                     ),
                     modifier = Modifier
                         .size(64.dp)
