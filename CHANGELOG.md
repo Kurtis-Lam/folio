@@ -5,6 +5,22 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-29
+
+### Added
+- **Built-in video editor** (AndroidX Media3): multi-clip timeline with trim, split, reorder, duplicate and replace, undo/redo and drafts.
+- Speed 0.1x–10x with 8 speed curves, reverse, freeze frame, rotate, mirror, flip, crop, straighten, fit/fill, canvas ratios and backgrounds.
+- 22 filters, 13 colour adjustments, 19 effects, 13 transitions, zoom animation, chroma key, 6 masks and opacity.
+- Text, emoji stickers, shapes, photo and video picture-in-picture, in/out/loop animations, captions with `.srt` import.
+- Music, sound effects, voiceover, text to speech, audio extraction, fades, voice changer, beat detection and cut-to-beat.
+- Export to MP4 (480p to 4K, 24/30/60 fps, H.264 or HEVC) or GIF, and save a cover frame.
+- **Photo editor:** tone curves, HSL mixer, text/sticker/shape layers, undo/redo, hold to compare, histogram, auto enhance, Whites, Blacks, Hue and Grain, filter strength, and save format/size/quality options.
+
+### Changed
+- **Edit** now opens Folio's own editor for photos and videos. Petal Clip is no longer launched; other editors remain under **More → Open in another editor**.
+- The photo editor tool bar scrolls sideways so it fits narrow phones.
+- The **All Photos** album cover shows the newest photo instead of a mosaic.
+
 ## [1.8.0] - 2026-12-27
 
 ### Added
