@@ -62,5 +62,9 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("androidx.print:print:1.0.0")
+    implementation("androidx.media3:media3-common:1.5.1")
+    implementation("androidx.media3:media3-effect:1.5.1")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-transformer:1.5.1")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 }
