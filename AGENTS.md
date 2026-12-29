@@ -34,7 +34,13 @@ Before finishing **any** code or feature change to this repository, you **MUST**
   - `Places.kt` — Cached reverse geocoding of photo locations.
   - `Media.kt` — `MediaStore` loader for photos, videos, albums, trash, and EXIF GPS metadata.
   - `Sync.kt` — Synology Drive File Station API client, `EncryptedSharedPreferences` config, and `WorkManager` background sync worker.
-  - `Editor.kt` — Huawei built-in photo/video editor launcher (`com.huawei.photos` / `com.android.gallery3d` / `com.huawei.videoeditor`), system `ACTION_EDIT` fallback, and the in-app editor's rendering and export.
+  - `Editor.kt` — External editor launcher (`com.huawei.photos` / `com.android.gallery3d`, system `ACTION_EDIT` fallback) and the in-app photo editor's rendering and export.
+  - `PhotoPro.kt`, `PhotoProUi.kt`, `Looks.kt` — Curves, HSL, grain, auto enhance, layers and the shared filter colour matrices.
+  - `VideoModel.kt` — Video project model, timeline maths, undo history, beats, captions and draft serialisation (pure Kotlin).
+  - `VideoGl.kt` — GLSL compositor shared by preview and export.
+  - `VideoPreview.kt`, `VideoExport.kt` — Live preview (ExoPlayer + GLSurfaceView) and Media3 Transformer export.
+  - `VideoRender.kt`, `VideoTools.kt`, `SoundFx.kt`, `GifEncoder.kt` — Overlays, frame decoding, reverse/freeze/voice/speech tools, sound effects and GIF output.
+  - `VideoEditorUi.kt`, `VideoTimelineUi.kt`, `VideoPanelsUi.kt`, `VideoAddPanelsUi.kt` — Video editor screen, timeline and tool panels.
   - `AiFeatures.kt` — On-device ML Kit Image Labeling (AI Search index) and ML Kit Face Detection + clustering (Face Grouping / People).
   - `CreativeTools.kt` — Collage Maker (multi-layout `Bitmap` export) and Movie Maker (H.264 `.mp4` encoder via `MediaCodec` + `MediaMuxer`).
   - `HiddenVault.kt` — Encrypted hidden albums/items store with BiometricPrompt + PIN authentication.
