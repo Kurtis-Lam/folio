@@ -531,7 +531,7 @@ internal fun PhotoEditorScreen(
                 if (saving) CircularProgressIndicator()
             }
             Column(
-                modifier = Modifier.fillMaxWidth().height(if (tool == EditTool.HSL || tool == EditTool.TEXT) 212.dp else 176.dp),
+                modifier = Modifier.fillMaxWidth().height(if (tool == EditTool.HSL || tool == EditTool.TEXT || tool == EditTool.MASK) 212.dp else 176.dp),
                 verticalArrangement = Arrangement.Bottom,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -678,31 +678,52 @@ internal fun PhotoEditorScreen(
                                     }
                                 }
                             }
-                            Slider(
-                                value = maskBrush,
-                                valueRange = 0.02f..0.25f,
-                                onValueChange = { maskBrush = it },
-                                enabled = mask != null,
-                                modifier = Modifier.padding(horizontal = 32.dp)
-                            )
-                            Slider(
-                                value = activeMaskAdj.read(maskValues),
-                                valueRange = activeMaskAdj.range,
-                                enabled = mask != null,
-                                onValueChange = { nextVal ->
-                                    if (mask != null) {
-                                        val masks = state.masks.toMutableList()
-                                        masks[selectedMask] = mask.copy(
-                                            adjustments = activeMaskAdj.write(mask.adjustments, nextVal)
-                                        )
-                                        state = state.copy(masks = masks)
-                                    }
-                                },
-                                modifier = Modifier.padding(horizontal = 32.dp)
-                            )
                             Row(
-                                modifier = Modifier.padding(bottom = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Brush", color = FolioSubtle, fontSize = 12.sp, maxLines = 1, modifier = Modifier.width(72.dp))
+                                Slider(
+                                    value = maskBrush,
+                                    valueRange = 0.02f..0.25f,
+                                    onValueChange = { maskBrush = it },
+                                    enabled = mask != null,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(activeMaskAdj.label, color = FolioSubtle, fontSize = 12.sp, maxLines = 1, modifier = Modifier.width(72.dp))
+                                Slider(
+                                    value = activeMaskAdj.read(maskValues),
+                                    valueRange = activeMaskAdj.range,
+                                    enabled = mask != null,
+                                    onValueChange = { nextVal ->
+                                        if (mask != null) {
+                                            val masks = state.masks.toMutableList()
+                                            masks[selectedMask] = mask.copy(
+                                                adjustments = activeMaskAdj.write(mask.adjustments, nextVal)
+                                            )
+                                            state = state.copy(masks = masks)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                             ) {
                                 maskAdjustments.forEach { option ->
                                     Pill(option.label, activeMaskAdj == option) { adjustment = option }
@@ -1545,6 +1566,8 @@ private fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
         label,
         color = if (selected) Color.Black else FolioText,
         fontSize = 14.sp,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .clip(CircleShape)
             .background(if (selected) Color(0xFFD6D6D6) else Color(0xFF2A2A2A))
