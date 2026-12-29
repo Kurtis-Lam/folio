@@ -23,6 +23,11 @@ Before finishing **any** code or feature change to this repository, you **MUST**
 - Every release must be signed with the same key, stored in the `FOLIO_KEYSTORE_BASE64` and `FOLIO_KEYSTORE_PASSWORD` repository secrets (PKCS12, alias `folio`). Changing it breaks updates for installed apps.
 - `Updater.kt` forces an update when the latest GitHub Release is newer than the installed version. It relies on the `vX.Y.Z` tag and the `folio-vX.Y.Z-debug.apk` asset name.
 
+## Git Commit Rules (REQUIRED)
+
+- Always make **per-file commits** (one file per commit; never squash multiple files into a single commit).
+- Do not include comments, extra commentary, or any AI/session metadata (such as session IDs, tool attributions, or `Co-Authored-By` trailers) in commit messages.
+
 ## Project Overview
 
 - **Package / Application ID**: `com.folio`
