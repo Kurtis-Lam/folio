@@ -13,12 +13,19 @@
     <uses-permission android:name="android.permission.MANAGE_MEDIA" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
 
     <queries>
         <package android:name="com.huawei.photos" />
         <package android:name="com.android.gallery3d" />
         <package android:name="com.huawei.gallery.editor" />
-        <package android:name="com.huawei.videoeditor" />
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.EDIT" />
             <data android:mimeType="image/*" />
