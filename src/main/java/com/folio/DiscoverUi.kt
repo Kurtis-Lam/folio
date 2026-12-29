@@ -135,7 +135,7 @@ internal fun DiscoverScreen(
                     horizontalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
                     ToolTile(Icons.Rounded.Movie, Color(0xFF5BB6E8), "Create story", onStory, Modifier.weight(1f))
-                    ToolTile(Icons.Rounded.ContentCut, Color(0xFFC86BD8), "Petal Clip", onClip, Modifier.weight(1f))
+                    ToolTile(Icons.Rounded.ContentCut, Color(0xFFC86BD8), "Video editor", onClip, Modifier.weight(1f))
                     ToolTile(Icons.Rounded.Dashboard, Color(0xFFE8836F), "Create collage", onCollage, Modifier.weight(1f))
                 }
             }
