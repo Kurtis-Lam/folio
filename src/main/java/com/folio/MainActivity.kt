@@ -3,6 +3,7 @@ package com.folio
 import android.Manifest
 import android.app.Activity
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Intent
 import android.content.Context
 import android.content.IntentSender
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
@@ -60,6 +62,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -114,6 +117,8 @@ import androidx.fragment.app.FragmentActivity
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -320,9 +325,57 @@ private fun FolioApp(activity: FragmentActivity) {
         }
     }
 
+    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+
+    val takePhotoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { saved ->
+        val uri = pendingCaptureUri
+        pendingCaptureUri = null
+        if (saved && uri != null) {
+            reloadAll()
+            val cfg = SyncPrefs.load(context)
+            if (cfg.isConfigured && cfg.autoSyncEnabled) {
+                SyncScheduler.queueCaptureUpload(context)
+                val msg = if (cfg.wifiOnly) {
+                    "Saved locally • Queued for NAS upload (Wi-Fi)"
+                } else {
+                    "Saved locally • Queued for NAS upload"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Saved locally", Toast.LENGTH_SHORT).show()
+            }
+        } else if (uri != null) {
+            runCatching { context.contentResolver.delete(uri, null, null) }
+        }
+    }
+
+    fun launchCameraCapture() {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "IMG_$stamp.jpg")
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Folio")
+        }
+        val uri = runCatching {
+            context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull()
+        if (uri != null) {
+            pendingCaptureUri = uri
+            takePhotoLauncher.launch(uri)
+        } else {
+            Toast.makeText(context, "Could not create photo file", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     LaunchedEffect(hasPermissions) {
         if (hasPermissions) {
             reloadAll()
+            val cfg = SyncPrefs.load(context)
+            if (cfg.isConfigured && cfg.autoSyncEnabled) {
+                SyncScheduler.schedule(context, cfg)
+            }
         } else {
             permissionLauncher.launch(requiredPermissions)
         }
@@ -733,6 +786,9 @@ private fun FolioApp(activity: FragmentActivity) {
                                 SelectionHeader(selectedIds.size, { exitSelection() }, { selectAll(visibleMedia) })
                             } else {
                                 HeaderBar(title = if (collapsed) "Photos" else "", titleSize = 26.sp) {
+                                    IconButton(onClick = { launchCameraCapture() }) {
+                                        Icon(Icons.Rounded.CameraAlt, contentDescription = "Take photo", tint = FolioText)
+                                    }
                                     HeaderAction(Glyph.PIN, "Map") { open(Page.Places) }
                                     OverflowMenu(
                                         listOf(
@@ -782,6 +838,12 @@ private fun FolioApp(activity: FragmentActivity) {
                             onHideAlbum = { requestHideAlbum(it) },
                             onOpenOthers = { open(Page.OtherAlbums) },
                             onOpenTrash = { open(Page.Trash) }
+                        )
+                        MainTab.NAS -> NasBrowserScreen(
+                            imageLoader = imageLoader,
+                            onOpenSettings = { open(Page.Sync) },
+                            onTakePhoto = { launchCameraCapture() },
+                            onSavedLocal = { reloadAll() }
                         )
                         MainTab.DISCOVER -> DiscoverScreen(
                             media = visibleMedia,
@@ -1640,6 +1702,11 @@ private fun SyncSettingsScreen(onBack: () -> Unit) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            Text(
+                "Browse your Synology NAS directly in the NAS tab without downloading files locally. Photos you take are saved locally right away and uploaded when your network rules match.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             OutlinedTextField(
                 value = config.remoteFolder,
                 onValueChange = { config = config.copy(remoteFolder = it) },
@@ -1662,6 +1729,48 @@ private fun SyncSettingsScreen(onBack: () -> Unit) {
             ) {
                 Text("Background Auto-Sync (every 6h)")
                 Switch(checked = config.autoSyncEnabled, onCheckedChange = { config = config.copy(autoSyncEnabled = it) })
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Instant upload for new photos")
+                    Text(
+                        "Queue new camera shots automatically",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = config.instantCameraSync,
+                    enabled = config.autoSyncEnabled,
+                    onCheckedChange = { config = config.copy(instantCameraSync = it) }
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Upload new photos only")
+                    Text(
+                        "Skip existing old photos on your phone",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = config.syncNewOnly,
+                    onCheckedChange = { enabled ->
+                        config = config.copy(
+                            syncNewOnly = enabled,
+                            syncSinceSec = if (enabled) System.currentTimeMillis() / 1000L else 0L
+                        )
+                    }
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
