@@ -5,6 +5,18 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2027-01-01
+
+### Added
+- **DS file–style NAS Browser tab (`NAS`)** to browse Synology NAS folders, thumbnails, full-resolution photos, and streaming videos directly without downloading them to local storage.
+- **Save to phone** action in the NAS viewer to explicitly download a single photo or video into `Pictures/Folio` or `Movies/Folio`.
+- **In-app Camera button** in Photos and NAS that immediately saves a local copy and queues it for Synology NAS upload using your configured network rules.
+- **Instant upload for new photos** (`MediaStore` `ContentUriTrigger` watcher) and **Upload new photos only** toggles in Synology Drive Sync settings, alongside the existing **Upload on Wi-Fi only** and 6-hour background auto-sync options.
+
+### Changed
+- Switched Synology uploads in `Sync.kt` to stream media via OkHttp `RequestBody` so large videos upload reliably without loading entire files into memory.
+- Re-arms the `MediaStore` watcher after every sync run when instant camera sync is enabled.
+
 ## [1.9.1] - 2026-12-29
 
 ### Fixed
