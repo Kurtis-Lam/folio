@@ -141,6 +141,7 @@ private fun sectionOf(album: MediaAlbum): AlbumSection {
     return when {
         name in generalNames -> AlbumSection.GENERAL
         appNames.any { it in name || it in path } -> AlbumSection.OTHERS
+        path.startsWith("/") -> AlbumSection.MORE
         path.startsWith("pictures/") && !path.startsWith("pictures/folio/") -> AlbumSection.MORE
         else -> AlbumSection.OTHERS
     }
@@ -206,11 +207,11 @@ internal object AlbumPrefs {
         val saved = customCover(prefs, album.bucketId)
         val matched = if (saved != null) album.items.firstOrNull { it.uri.toString() == saved } else null
         if (matched != null) {
-            return album.copy(coverUri = matched.uri, hasCustomCover = true)
+            return album.copy(coverUri = matched.thumbUri ?: matched.uri, hasCustomCover = true)
         }
         val photos = if (album.bucketId == ALL_PHOTOS_ALBUM_ID) album.items.filterNot { it.isVideo } else emptyList()
-        val latest = (photos.ifEmpty { album.items }).maxByOrNull { it.timeMs }?.uri ?: album.coverUri
-        return album.copy(coverUri = latest, hasCustomCover = false)
+        val latest = (photos.ifEmpty { album.items }).maxByOrNull { it.timeMs }
+        return album.copy(coverUri = latest?.let { it.thumbUri ?: it.uri } ?: album.coverUri, hasCustomCover = false)
     }
 
     fun sortSpec(prefs: SharedPreferences, albumId: String): AlbumSortSpec {
@@ -259,6 +260,7 @@ internal object AlbumPrefs {
 }
 
 private fun isVirtual(album: MediaAlbum) = album.bucketId.startsWith("folio:")
+private fun canHide(album: MediaAlbum) = !isVirtual(album) && !album.bucketId.startsWith("nas:")
 
 @Composable
 internal fun AlbumsScreen(
@@ -275,7 +277,9 @@ internal fun AlbumsScreen(
     onChangeCover: (MediaAlbum) -> Unit,
     onHideAlbum: (MediaAlbum) -> Unit,
     onOpenOthers: () -> Unit,
-    onOpenTrash: () -> Unit
+    onOpenTrash: () -> Unit,
+    statusText: String? = null,
+    onStatusClick: (() -> Unit)? = null
 ) {
     val collapsed by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 0 } }
     val general = sections[AlbumSection.GENERAL].orEmpty()
@@ -302,6 +306,32 @@ internal fun AlbumsScreen(
             item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
                 SearchPill(onSearch, Modifier.padding(bottom = 3.dp))
             }
+            if (statusText != null) {
+                item(key = "nas-status", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(FolioField)
+                            .clickable(enabled = onStatusClick != null) { onStatusClick?.invoke() }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            statusText,
+                            color = FolioSubtle,
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onStatusClick != null) {
+                            Spacer(Modifier.width(10.dp))
+                            Text("Retry", color = FolioBlue, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
             itemsIndexed(
                 general,
                 key = { _, album -> album.bucketId },
@@ -318,7 +348,7 @@ internal fun AlbumsScreen(
                     ratio = if (hero) 1.55f else 0.75f,
                     onOpen = { onOpenAlbum(album) },
                     onChangeCover = { onChangeCover(album) },
-                    onHide = if (isVirtual(album)) null else ({ onHideAlbum(album) })
+                    onHide = if (canHide(album)) ({ onHideAlbum(album) }) else null
                 )
             }
             item(key = "more-header", span = { GridItemSpan(maxLineSpan) }) {
@@ -326,7 +356,7 @@ internal fun AlbumsScreen(
             }
             if (compact) {
                 items(more, key = { it.bucketId }) { album ->
-                    AlbumCard(album, imageLoader, true, 1f, { onOpenAlbum(album) }, { onChangeCover(album) }, { onHideAlbum(album) })
+                    AlbumCard(album, imageLoader, true, 1f, { onOpenAlbum(album) }, { onChangeCover(album) }, if (canHide(album)) ({ onHideAlbum(album) }) else null)
                 }
                 if (others.isNotEmpty()) {
                     item(key = "others-card") {
@@ -341,7 +371,7 @@ internal fun AlbumsScreen(
                     item(key = "more-list", span = { GridItemSpan(maxLineSpan) }) {
                         Column(modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(FolioCard)) {
                             more.forEach { album ->
-                                AlbumRow(album, imageLoader, { onOpenAlbum(album) }, { onChangeCover(album) }, { onHideAlbum(album) })
+                                AlbumRow(album, imageLoader, { onOpenAlbum(album) }, { onChangeCover(album) }, if (canHide(album)) ({ onHideAlbum(album) }) else null)
                             }
                             if (others.isNotEmpty()) {
                                 IconRow(Icons.Rounded.FilterNone, "Others", null, onOpenOthers)
@@ -366,7 +396,7 @@ private fun AlbumRow(
     imageLoader: ImageLoader,
     onOpen: () -> Unit,
     onChangeCover: () -> Unit,
-    onHide: () -> Unit
+    onHide: (() -> Unit)?
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(
