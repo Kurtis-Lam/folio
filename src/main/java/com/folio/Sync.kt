@@ -37,10 +37,11 @@ data class SyncConfig(
     val password: String = "",
     val remoteFolder: String = "/home/Drive/Folio",
     val wifiOnly: Boolean = true,
-    val autoSyncEnabled: Boolean = false,
+    val autoSyncEnabled: Boolean = true,
     val instantCameraSync: Boolean = true,
-    val syncNewOnly: Boolean = true,
-    val syncSinceSec: Long = 0L
+    val syncNewOnly: Boolean = false,
+    val syncSinceSec: Long = 0L,
+    val initialUploadDone: Boolean = false
 ) {
     val isConfigured: Boolean
         get() = serverUrl.isNotBlank() && username.isNotBlank() && password.isNotBlank()
@@ -89,10 +90,11 @@ object SyncPrefs {
             password = p.getString("password", "") ?: "",
             remoteFolder = p.getString("remote_folder", "/home/Drive/Folio") ?: "/home/Drive/Folio",
             wifiOnly = p.getBoolean("wifi_only", true),
-            autoSyncEnabled = p.getBoolean("auto_sync", false),
+            autoSyncEnabled = p.getBoolean("auto_sync", true),
             instantCameraSync = p.getBoolean("instant_camera_sync", true),
-            syncNewOnly = p.getBoolean("sync_new_only", true),
-            syncSinceSec = p.getLong("sync_since_sec", 0L)
+            syncNewOnly = p.getBoolean("sync_new_only", false),
+            syncSinceSec = p.getLong("sync_since_sec", 0L),
+            initialUploadDone = p.getBoolean("initial_upload_done", false)
         )
     }
 
@@ -112,7 +114,12 @@ object SyncPrefs {
             .putBoolean("instant_camera_sync", config.instantCameraSync)
             .putBoolean("sync_new_only", config.syncNewOnly)
             .putLong("sync_since_sec", normalizedSince)
+            .putBoolean("initial_upload_done", config.initialUploadDone)
             .apply()
+    }
+
+    fun setInitialUploadDone(context: Context, done: Boolean) {
+        prefs(context).edit().putBoolean("initial_upload_done", done).apply()
     }
 
     fun normalizeRemotePath(path: String): String {
@@ -196,7 +203,12 @@ class SynologyFileStationClient(private val config: SyncConfig) {
                 val json = JSONObject(body)
                 if (!json.optBoolean("success", false)) {
                     val code = json.optJSONObject("error")?.optInt("code", -1) ?: -1
-                    return Result.failure(SynologyApiException(code, "Failed to list $path (error $code)"))
+                    val msg = if (code == 408) {
+                        "Folder $path does not exist yet on NAS (error 408)"
+                    } else {
+                        "Failed to list $path (error $code)"
+                    }
+                    return Result.failure(SynologyApiException(code, msg))
                 }
                 val files = json.getJSONObject("data").optJSONArray("files")
                 val entries = mutableListOf<NasEntry>()
@@ -233,6 +245,33 @@ class SynologyFileStationClient(private val config: SyncConfig) {
                         .thenBy { it.name.lowercase() }
                 )
                 Result.success(sorted)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun createFolder(sid: String, folderPath: String): Result<Unit> {
+        val normalized = SyncPrefs.normalizeRemotePath(folderPath)
+        val parent = normalized.substringBeforeLast('/').ifBlank { "/" }
+        val name = normalized.substringAfterLast('/')
+        if (name.isBlank()) return Result.success(Unit)
+        val url = "$base/webapi/entry.cgi?api=SYNO.FileStation.CreateFolder&version=2&method=create" +
+            "&folder_path=${encode(parent)}" +
+            "&name=${encode(name)}" +
+            "&force_parent=true" +
+            "&_sid=${encode(sid)}"
+        return try {
+            val req = Request.Builder().url(url).get().build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (json.optBoolean("success", false)) {
+                    Result.success(Unit)
+                } else {
+                    val code = json.optJSONObject("error")?.optInt("code", -1) ?: -1
+                    Result.failure(SynologyApiException(code, "Failed to create $normalized (error $code)"))
+                }
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -367,7 +406,7 @@ class SynologySyncWorker(
         }
 
         val client = SynologyFileStationClient(config)
-        val sid = client.login().getOrElse { err ->
+        var sid = client.login().getOrElse { err ->
             SyncPrefs.setLastStatus(applicationContext, "Login failed: ${err.message}")
             if (config.autoSyncEnabled && config.instantCameraSync) {
                 SyncScheduler.scheduleMediaWatcher(applicationContext, config)
@@ -384,20 +423,40 @@ class SynologySyncWorker(
 
         var successCount = 0
         var failCount = 0
-        for (item in pending) {
-            val res = client.uploadMedia(applicationContext, sid, item)
+        val total = pending.size
+        if (total > 0) {
+            val prefix = if (!config.initialUploadDone) "Initial sync" else "Syncing"
+            SyncPrefs.setLastStatus(applicationContext, "$prefix: 0/$total uploaded…")
+        }
+        for ((index, item) in pending.withIndex()) {
+            var res = client.uploadMedia(applicationContext, sid, item)
+            if (res.isFailure && client.isSessionExpired(res.exceptionOrNull())) {
+                val relogin = client.login()
+                if (relogin.isSuccess) {
+                    sid = relogin.getOrThrow()
+                    res = client.uploadMedia(applicationContext, sid, item)
+                }
+            }
             if (res.isSuccess) {
                 SyncPrefs.markUploaded(applicationContext, item.id)
                 successCount++
             } else {
                 failCount++
             }
+            if (total > 1 && (index + 1) % 5 == 0) {
+                val prefix = if (!config.initialUploadDone) "Initial sync" else "Syncing"
+                SyncPrefs.setLastStatus(applicationContext, "$prefix: $successCount/$total uploaded…")
+            }
+        }
+
+        if (failCount == 0) {
+            SyncPrefs.setInitialUploadDone(applicationContext, true)
         }
 
         val status = when {
-            pending.isEmpty() -> "Up to date (no new photos to upload)"
-            failCount > 0 -> "Uploaded $successCount item(s), $failCount failed"
-            else -> "Uploaded $successCount new item(s)"
+            pending.isEmpty() -> "Up to date"
+            failCount > 0 -> "Uploaded $successCount of $total ($failCount failed)"
+            else -> "Synced $successCount item(s)"
         }
         SyncPrefs.setLastStatus(applicationContext, status)
 
@@ -471,14 +530,22 @@ object SyncScheduler {
         SyncPrefs.setLastStatus(context, label)
     }
 
-    fun syncNow(context: Context) {
+    fun syncNow(context: Context, respectWifiOnly: Boolean = true) {
+        val config = SyncPrefs.load(context)
+        val networkType = if (respectWifiOnly) networkConstraint(config.wifiOnly) else NetworkType.CONNECTED
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(networkType)
             .build()
         val request = OneTimeWorkRequestBuilder<SynologySyncWorker>()
             .setConstraints(constraints)
             .build()
         WorkManager.getInstance(context)
             .enqueueUniqueWork(IMMEDIATE_WORK, ExistingWorkPolicy.REPLACE, request)
+        val label = if (respectWifiOnly && config.wifiOnly) {
+            "Waiting for Wi-Fi to sync to NAS"
+        } else {
+            "Syncing to NAS…"
+        }
+        SyncPrefs.setLastStatus(context, label)
     }
 }
