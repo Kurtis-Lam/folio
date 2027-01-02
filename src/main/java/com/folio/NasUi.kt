@@ -479,7 +479,7 @@ internal fun NasBrowserScreen(
 }
 
 @Composable
-private fun NasViewerOverlay(
+internal fun NasViewerOverlay(
     entries: List<NasEntry>,
     initialIndex: Int,
     sid: String,
