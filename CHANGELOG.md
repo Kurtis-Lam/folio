@@ -5,6 +5,14 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2027-01-02
+
+### Changed
+- **Mandatory NAS linking:** Folio now requires linking to a Synology NAS before entering the gallery. If not connected, a full-screen setup form lets you enter your NAS details, toggle **Upload on Wi-Fi only**, and immediately upload your photos on connect.
+- **NAS tab shows settings:** The **NAS** bottom-bar tab now displays the Synology NAS settings screen directly (including **Disconnect NAS** to unlink or switch servers).
+- **Albums tab shows NAS photos:** The **Albums** tab now displays your Synology NAS photos and subfolders using the existing Albums UI, with streaming photo/video playback and **Save to phone** in the viewer.
+- Preserved your chosen **Upload on Wi-Fi only** toggle value on initial NAS connect instead of forcing it back on.
+
 ## [1.11.0] - 2027-01-02
 
 ### Changed
