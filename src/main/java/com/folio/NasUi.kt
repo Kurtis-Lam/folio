@@ -79,22 +79,25 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun NasBrowserScreen(
     imageLoader: ImageLoader,
+    syncVersion: Int = 0,
     onOpenSettings: () -> Unit,
     onTakePhoto: () -> Unit,
     onSavedLocal: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val config = remember { SyncPrefs.load(context) }
+    val config = remember(syncVersion) { SyncPrefs.load(context) }
     val rootPath = remember(config.remoteFolder) { SyncPrefs.normalizeRemotePath(config.remoteFolder) }
     val client = remember(config) { SynologyFileStationClient(config) }
 
     var currentPath by remember(rootPath) { mutableStateOf(rootPath) }
-    var sid by remember { mutableStateOf<String?>(null) }
-    var entries by remember { mutableStateOf<List<NasEntry>>(emptyList()) }
+    var sid by remember(config.serverUrl, config.username, config.password) { mutableStateOf<String?>(null) }
+    var entries by remember(rootPath) { mutableStateOf<List<NasEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var errorCode by remember { mutableStateOf<Int?>(null) }
     var viewerIndex by remember { mutableStateOf<Int?>(null) }
+    var syncStatus by remember(syncVersion) { mutableStateOf(SyncPrefs.getLastStatus(context)) }
 
     val canGoUp = currentPath != "/" && currentPath != rootPath
     val folderName = remember(currentPath) {
@@ -108,6 +111,8 @@ internal fun NasBrowserScreen(
         scope.launch {
             loading = true
             errorMessage = null
+            errorCode = null
+            syncStatus = SyncPrefs.getLastStatus(context)
             val result = withContext(Dispatchers.IO) {
                 var activeSid = if (forceRelogin) null else sid
                 if (activeSid == null) {
@@ -129,11 +134,41 @@ internal fun NasBrowserScreen(
                 currentPath = targetPath
             }.onFailure { err ->
                 errorMessage = err.message ?: "Could not load folder"
+                errorCode = (err as? SynologyApiException)?.code
             }
         }
     }
 
-    LaunchedEffect(config.serverUrl, config.username, config.password, config.remoteFolder) {
+    fun createCurrentFolderAndReload() {
+        if (!config.isConfigured) return
+        scope.launch {
+            loading = true
+            errorMessage = null
+            errorCode = null
+            val res = withContext(Dispatchers.IO) {
+                var activeSid = sid
+                if (activeSid == null) {
+                    val loginRes = client.login()
+                    activeSid = loginRes.getOrElse { return@withContext Result.failure<Pair<String, List<NasEntry>>>(it) }
+                }
+                client.createFolder(activeSid, currentPath).getOrElse {
+                    return@withContext Result.failure<Pair<String, List<NasEntry>>>(it)
+                }
+                client.listFolder(activeSid, currentPath).map { activeSid to it }
+            }
+            loading = false
+            res.onSuccess { (newSid, list) ->
+                sid = newSid
+                entries = list
+                Toast.makeText(context, "Created $currentPath", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                errorMessage = err.message ?: "Could not create folder"
+                errorCode = (err as? SynologyApiException)?.code
+            }
+        }
+    }
+
+    LaunchedEffect(config.serverUrl, config.username, config.password, config.remoteFolder, syncVersion) {
         if (config.isConfigured) {
             loadPath(rootPath)
         }
@@ -193,9 +228,60 @@ internal fun NasBrowserScreen(
                 IconButton(onClick = { loadPath(currentPath) }) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = FolioText)
                 }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "NAS settings", tint = FolioText)
+                }
+            } else {
+                Text(
+                    "Connect",
+                    color = FolioBlue,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpenSettings() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
             }
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Rounded.Settings, contentDescription = "NAS settings", tint = FolioText)
+        }
+
+        if (config.isConfigured) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(FolioField)
+                    .clickable { onOpenSettings() }
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.CloudDone,
+                    contentDescription = null,
+                    tint = FolioBlue,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = syncStatus,
+                    color = FolioSubtle,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Sync",
+                    color = FolioBlue,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            SyncScheduler.syncNow(context, respectWifiOnly = true)
+                            syncStatus = SyncPrefs.getLastStatus(context)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
             }
         }
 
@@ -221,14 +307,14 @@ internal fun NasBrowserScreen(
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "Browse photos directly from your NAS without downloading them to your phone. New photos you take are saved locally and queued to upload when on Wi-Fi.",
+                        "Connect to your Synology NAS to upload all existing photos on first sync and browse them like DS file. New photos you take are automatically synced when on Wi-Fi.",
                         color = FolioSubtle,
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(4.dp))
                     Button(onClick = onOpenSettings) {
-                        Text("Configure Synology NAS")
+                        Text("Connect to NAS")
                     }
                 }
             }
@@ -247,7 +333,12 @@ internal fun NasBrowserScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(48.dp))
                     Text(errorMessage ?: "Connection failed", color = FolioText, fontSize = 14.sp, textAlign = TextAlign.Center)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (errorCode == 408) {
+                            Button(onClick = { createCurrentFolderAndReload() }) {
+                                Text("Create Folder")
+                            }
+                        }
                         Button(onClick = { loadPath(currentPath, forceRelogin = true) }) {
                             Text("Retry")
                         }
