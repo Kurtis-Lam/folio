@@ -32,7 +32,9 @@ data class MediaItem(
     val longitude: Double? = null,
     val relativePath: String = "",
     val isFavorite: Boolean = false,
-    val expiresSec: Long = 0L
+    val expiresSec: Long = 0L,
+    val thumbUri: Uri? = null,
+    val nasPath: String? = null
 ) {
     val timeMs: Long get() = if (dateTakenMs > 0L) dateTakenMs else dateAddedSec * 1000L
 }
