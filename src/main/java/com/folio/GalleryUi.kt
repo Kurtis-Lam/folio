@@ -507,7 +507,7 @@ internal fun MediaThumb(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         AsyncImage(
-            model = item.uri,
+            model = item.thumbUri ?: item.uri,
             imageLoader = imageLoader,
             contentDescription = item.name,
             contentScale = ContentScale.Crop,
