@@ -5,6 +5,19 @@ All notable changes to **Folio** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2027-01-02
+
+### Changed
+- Made **NAS** the default first tab in the bottom bar.
+- Unconfigured **NAS** tab now shows a **Connect** button (and header action); when connected, it shows the DS file–style browser with a **Settings** icon and live sync status bar with a quick **Sync** action.
+- Defaulted Synology sync to **Wi-Fi only**, **Auto-Sync enabled**, **Instant upload for new photos enabled**, and **initial full library upload** (`syncNewOnly = false`) on first connect.
+- Updated `SyncScheduler.syncNow` to respect the **Upload on Wi-Fi only** rule so queued photos (including shots taken on mobile data) automatically sync as soon as Wi-Fi connects.
+- Reloaded NAS configuration automatically after returning from settings.
+
+### Added
+- **Create Folder** recovery button when the NAS remote folder returns Synology error `408` (folder does not exist yet).
+- Progress updates and automatic session re-login during large first-time uploads in `SynologySyncWorker`.
+
 ## [1.10.0] - 2027-01-01
 
 ### Added
