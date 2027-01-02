@@ -122,6 +122,16 @@ object SyncPrefs {
         prefs(context).edit().putBoolean("initial_upload_done", done).apply()
     }
 
+    fun clearCredentials(context: Context) {
+        prefs(context).edit()
+            .remove("server_url")
+            .remove("username")
+            .remove("password")
+            .putBoolean("initial_upload_done", false)
+            .putString(LAST_SYNC_STATUS, "Disconnected")
+            .apply()
+    }
+
     fun normalizeRemotePath(path: String): String {
         val trimmed = path.trim().ifBlank { "/home/Drive/Folio" }
         val withSlash = if (trimmed.startsWith("/")) trimmed else "/$trimmed"
@@ -249,6 +259,58 @@ class SynologyFileStationClient(private val config: SyncConfig) {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    fun listMediaRecursive(sid: String, rootPath: String, maxDepth: Int = 2, maxFolders: Int = 40): Result<List<NasEntry>> {
+        val normalizedRoot = SyncPrefs.normalizeRemotePath(rootPath)
+        val queue = ArrayDeque<Pair<String, Int>>()
+        queue.add(normalizedRoot to 0)
+        val collected = mutableListOf<NasEntry>()
+        var visited = 0
+
+        while (queue.isNotEmpty() && visited < maxFolders) {
+            val (folder, depth) = queue.removeFirst()
+            visited++
+            val res = listFolder(sid, folder)
+            if (res.isFailure) {
+                if (visited == 1) {
+                    return Result.failure(res.exceptionOrNull()!!)
+                }
+                continue
+            }
+            val list = res.getOrThrow()
+            for (entry in list) {
+                if (entry.isDir) {
+                    if (depth < maxDepth) {
+                        queue.add(entry.path to (depth + 1))
+                    }
+                } else {
+                    collected.add(entry)
+                }
+            }
+        }
+        return Result.success(collected)
+    }
+
+    fun toMediaItem(sid: String, entry: NasEntry): MediaItem {
+        val parentPath = entry.path.substringBeforeLast('/').ifBlank { "/" }
+        val folderName = parentPath.substringAfterLast('/').ifBlank { "NAS" }
+        val id = -(entry.path.hashCode().toLong().let { if (it == 0L) 1L else kotlin.math.abs(it) })
+        return MediaItem(
+            id = id,
+            uri = Uri.parse(downloadUrl(sid, entry.path)),
+            name = entry.name,
+            mimeType = entry.mimeType,
+            dateAddedSec = entry.modifiedSec,
+            dateTakenMs = entry.modifiedSec * 1000L,
+            sizeBytes = entry.sizeBytes,
+            bucketId = "nas:$parentPath",
+            bucketName = folderName,
+            isVideo = entry.isVideo,
+            relativePath = parentPath,
+            thumbUri = Uri.parse(thumbUrl(sid, entry.path, "medium")),
+            nasPath = entry.path
+        )
     }
 
     fun createFolder(sid: String, folderPath: String): Result<Unit> {
