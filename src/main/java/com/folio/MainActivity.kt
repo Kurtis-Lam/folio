@@ -239,7 +239,8 @@ private fun FolioApp(activity: FragmentActivity) {
     var aiProgressText by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
 
-    var activeTab by remember { mutableStateOf(MainTab.PHOTOS) }
+    var activeTab by remember { mutableStateOf(MainTab.NAS) }
+    var syncVersion by remember { mutableIntStateOf(0) }
     val pages = remember { mutableStateListOf<Page>() }
     var viewer by remember { mutableStateOf<ViewerSession?>(null) }
     var viewerFocus by remember { mutableStateOf<Long?>(null) }
@@ -375,6 +376,9 @@ private fun FolioApp(activity: FragmentActivity) {
             val cfg = SyncPrefs.load(context)
             if (cfg.isConfigured && cfg.autoSyncEnabled) {
                 SyncScheduler.schedule(context, cfg)
+                if (!cfg.initialUploadDone) {
+                    SyncScheduler.syncNow(context, respectWifiOnly = true)
+                }
             }
         } else {
             permissionLauncher.launch(requiredPermissions)
@@ -841,6 +845,7 @@ private fun FolioApp(activity: FragmentActivity) {
                         )
                         MainTab.NAS -> NasBrowserScreen(
                             imageLoader = imageLoader,
+                            syncVersion = syncVersion,
                             onOpenSettings = { open(Page.Sync) },
                             onTakePhoto = { launchCameraCapture() },
                             onSavedLocal = { reloadAll() }
@@ -1149,7 +1154,10 @@ private fun FolioApp(activity: FragmentActivity) {
                         }
                     )
                 )
-                Page.Sync -> SyncSettingsScreen(onBack = { back() })
+                Page.Sync -> SyncSettingsScreen(
+                    onBack = { back() },
+                    onSaved = { syncVersion++ }
+                )
                 Page.About -> AboutScreen(onBack = { back() })
                 Page.Search -> SearchScreen(
                     media = visibleMedia,
@@ -1655,17 +1663,19 @@ private fun CreateStudioTab(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SyncSettingsScreen(onBack: () -> Unit) {
+private fun SyncSettingsScreen(onBack: () -> Unit, onSaved: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var config by remember { mutableStateOf(SyncPrefs.load(context)) }
+    val initialConfig = remember { SyncPrefs.load(context) }
+    val wasConfigured = initialConfig.isConfigured
+    var config by remember { mutableStateOf(initialConfig) }
     var statusText by remember { mutableStateOf(SyncPrefs.getLastStatus(context)) }
     var testing by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Synology Drive Sync") },
+                title = { Text(if (wasConfigured) "Synology NAS Settings" else "Connect Synology NAS") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back") }
                 }
@@ -1703,7 +1713,11 @@ private fun SyncSettingsScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             )
             Text(
-                "Browse your Synology NAS directly in the NAS tab without downloading files locally. Photos you take are saved locally right away and uploaded when your network rules match.",
+                if (wasConfigured) {
+                    "Browse your Synology NAS directly in the NAS tab like DS file. Photos taken on mobile data are queued and uploaded automatically once you reconnect to Wi-Fi."
+                } else {
+                    "On first connect, Folio uploads all existing photos to your NAS and enables immediate automatic sync on Wi-Fi. Any photos taken on mobile data will sync automatically once you get back on Wi-Fi."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1774,10 +1788,31 @@ private fun SyncSettingsScreen(onBack: () -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
-                    SyncPrefs.save(context, config)
-                    SyncScheduler.schedule(context, config)
-                    Toast.makeText(context, "Sync settings saved", Toast.LENGTH_SHORT).show()
-                }) { Text("Save") }
+                    val toSave = if (!wasConfigured && config.isConfigured) {
+                        config.copy(
+                            wifiOnly = true,
+                            autoSyncEnabled = true,
+                            instantCameraSync = true,
+                            syncNewOnly = false,
+                            syncSinceSec = 0L,
+                            initialUploadDone = false
+                        )
+                    } else {
+                        config
+                    }
+                    SyncPrefs.save(context, toSave)
+                    SyncScheduler.schedule(context, toSave)
+                    if (toSave.isConfigured && (!wasConfigured || !toSave.initialUploadDone)) {
+                        SyncScheduler.syncNow(context, respectWifiOnly = true)
+                    }
+                    onSaved()
+                    if (!wasConfigured && toSave.isConfigured) {
+                        Toast.makeText(context, "Connected • Initial sync queued for Wi-Fi", Toast.LENGTH_SHORT).show()
+                        onBack()
+                    } else {
+                        Toast.makeText(context, "Sync settings saved", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text(if (wasConfigured) "Save" else "Connect & Sync") }
 
                 OutlinedButton(
                     enabled = !testing,
@@ -1795,8 +1830,9 @@ private fun SyncSettingsScreen(onBack: () -> Unit) {
 
                 OutlinedButton(onClick = {
                     SyncPrefs.save(context, config)
-                    SyncScheduler.syncNow(context)
-                    statusText = "Background sync queued..."
+                    SyncScheduler.syncNow(context, respectWifiOnly = config.wifiOnly)
+                    statusText = SyncPrefs.getLastStatus(context)
+                    onSaved()
                 }) { Text("Sync Now") }
             }
             Text("Status: $statusText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
