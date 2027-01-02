@@ -98,9 +98,9 @@ internal const val VIDEOS_ALBUM_ID = "folio:videos"
 internal const val FAVOURITES_ALBUM_ID = "folio:favourites"
 
 internal enum class MainTab(val label: String) {
+    NAS("NAS"),
     PHOTOS("Photos"),
     ALBUMS("Albums"),
-    NAS("NAS"),
     DISCOVER("Discover")
 }
 
