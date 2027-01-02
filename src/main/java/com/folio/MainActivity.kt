@@ -146,13 +146,14 @@ private sealed interface Page {
     data object Story : Page
     data object Collage : Page
 
-    class SelectCover(val title: String, val albumId: String, val hidden: Boolean = false) : Page
+    class SelectCover(val title: String, val albumId: String, val hidden: Boolean = false, val isNas: Boolean = false) : Page
 
     class Collection(
         val title: String,
         val albumId: String? = null,
         val ids: Set<Long>? = null,
-        val hidden: Boolean = false
+        val hidden: Boolean = false,
+        val isNas: Boolean = false
     ) : Page {
         val gridState = LazyGridState()
     }
@@ -239,7 +240,15 @@ private fun FolioApp(activity: FragmentActivity) {
     var aiProgressText by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
 
-    var activeTab by remember { mutableStateOf(MainTab.NAS) }
+    var activeTab by remember { mutableStateOf(MainTab.ALBUMS) }
+    var isNasConfigured by remember { mutableStateOf(SyncPrefs.load(context).isConfigured) }
+    var nasSid by remember { mutableStateOf<String?>(null) }
+    var nasMedia by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var nasEntries by remember { mutableStateOf<List<NasEntry>>(emptyList()) }
+    var nasEntriesById by remember { mutableStateOf<Map<Long, NasEntry>>(emptyMap()) }
+    var nasLoading by remember { mutableStateOf(false) }
+    var nasError by remember { mutableStateOf<String?>(null) }
+    var nasViewer by remember { mutableStateOf<Pair<List<NasEntry>, Int>?>(null) }
     var syncVersion by remember { mutableIntStateOf(0) }
     val pages = remember { mutableStateListOf<Page>() }
     var viewer by remember { mutableStateOf<ViewerSession?>(null) }
@@ -287,6 +296,49 @@ private fun FolioApp(activity: FragmentActivity) {
             hiddenBuckets = HiddenVault.getHiddenBuckets(context)
             hiddenMediaIds = HiddenVault.getHiddenMediaIds(context)
             isLoading = false
+        }
+    }
+
+    fun reloadNas() {
+        val cfg = SyncPrefs.load(context)
+        if (!cfg.isConfigured) {
+            nasSid = null
+            nasMedia = emptyList()
+            nasEntries = emptyList()
+            nasEntriesById = emptyMap()
+            nasError = null
+            return
+        }
+        scope.launch {
+            nasLoading = true
+            nasError = null
+            val client = SynologyFileStationClient(cfg)
+            val result = withContext(Dispatchers.IO) {
+                var activeSid = nasSid
+                if (activeSid == null) {
+                    activeSid = client.login().getOrElse { return@withContext Result.failure<Pair<String, List<NasEntry>>>(it) }
+                }
+                var listRes = client.listMediaRecursive(activeSid, cfg.remoteFolder)
+                if (listRes.isFailure && client.isSessionExpired(listRes.exceptionOrNull())) {
+                    activeSid = client.login().getOrElse { return@withContext Result.failure<Pair<String, List<NasEntry>>>(it) }
+                    listRes = client.listMediaRecursive(activeSid, cfg.remoteFolder)
+                }
+                listRes.map { activeSid to it }
+            }
+            nasLoading = false
+            result.onSuccess { (activeSid, list) ->
+                val sorted = list.sortedByDescending { it.modifiedSec }
+                val items = sorted.map { client.toMediaItem(activeSid, it) }
+                val entryMap = HashMap<Long, NasEntry>(sorted.size)
+                items.forEachIndexed { idx, item -> entryMap[item.id] = sorted[idx] }
+                nasSid = activeSid
+                nasEntries = sorted
+                nasMedia = items
+                nasEntriesById = entryMap
+                nasError = null
+            }.onFailure { err ->
+                nasError = err.message ?: "Could not load NAS photos"
+            }
         }
     }
 
@@ -374,14 +426,21 @@ private fun FolioApp(activity: FragmentActivity) {
         if (hasPermissions) {
             reloadAll()
             val cfg = SyncPrefs.load(context)
+            isNasConfigured = cfg.isConfigured
             if (cfg.isConfigured && cfg.autoSyncEnabled) {
                 SyncScheduler.schedule(context, cfg)
                 if (!cfg.initialUploadDone) {
-                    SyncScheduler.syncNow(context, respectWifiOnly = true)
+                    SyncScheduler.syncNow(context, respectWifiOnly = cfg.wifiOnly)
                 }
             }
         } else {
             permissionLauncher.launch(requiredPermissions)
+        }
+    }
+
+    LaunchedEffect(isNasConfigured, syncVersion) {
+        if (isNasConfigured) {
+            reloadNas()
         }
     }
 
@@ -394,6 +453,10 @@ private fun FolioApp(activity: FragmentActivity) {
     val albumSections = remember(visibleMedia) { buildAlbumSections(visibleMedia) }
     val orderedSections = remember(albumSections, albumOrderVersion, albumCoverVersion) {
         AlbumPrefs.apply(uiPrefs, albumSections)
+    }
+    val nasAlbumSections = remember(nasMedia) { buildAlbumSections(nasMedia) }
+    val orderedNasSections = remember(nasAlbumSections, albumOrderVersion, albumCoverVersion) {
+        AlbumPrefs.apply(uiPrefs, nasAlbumSections)
     }
 
     val mediaById = remember(allMedia) { allMedia.associateBy { it.id } }
@@ -729,6 +792,21 @@ private fun FolioApp(activity: FragmentActivity) {
         return
     }
 
+    if (!isNasConfigured) {
+        SyncSettingsScreen(
+            onBack = null,
+            embedded = false,
+            onSaved = {
+                syncVersion++
+                isNasConfigured = SyncPrefs.load(context).isConfigured
+                if (isNasConfigured) {
+                    reloadNas()
+                }
+            }
+        )
+        return
+    }
+
     val settingsEntry: Pair<String, () -> Unit> = "Settings" to { open(Page.Settings) }
     val aboutEntry: Pair<String, () -> Unit> = "About" to { open(Page.About) }
     val openSearch = {
@@ -820,12 +898,13 @@ private fun FolioApp(activity: FragmentActivity) {
                             )
                         }
                         MainTab.ALBUMS -> AlbumsScreen(
-                            sections = orderedSections,
+                            sections = orderedNasSections,
                             trashCount = trashedMedia.size,
                             state = albumsGridState,
                             columns = albumColumns,
                             imageLoader = imageLoader,
                             menu = listOf(
+                                "Refresh NAS" to { reloadNas() },
                                 "Sort albums" to { open(Page.SortAlbums) },
                                 "Hidden items" to { openHiddenItems() },
                                 settingsEntry,
@@ -837,18 +916,32 @@ private fun FolioApp(activity: FragmentActivity) {
                                 uiPrefs.edit().putInt("album_columns", albumColumns).apply()
                             },
                             onSearch = openSearch,
-                            onOpenAlbum = { openAlbum(it) },
-                            onChangeCover = { album -> open(Page.SelectCover(album.name, album.bucketId)) },
+                            onOpenAlbum = { album ->
+                                open(Page.Collection(album.name, albumId = album.bucketId, isNas = true))
+                            },
+                            onChangeCover = { album ->
+                                open(Page.SelectCover(album.name, album.bucketId, isNas = true))
+                            },
                             onHideAlbum = { requestHideAlbum(it) },
                             onOpenOthers = { open(Page.OtherAlbums) },
-                            onOpenTrash = { open(Page.Trash) }
+                            onOpenTrash = { open(Page.Trash) },
+                            statusText = when {
+                                nasLoading && nasMedia.isEmpty() -> "Loading photos from NAS…"
+                                nasError != null -> nasError
+                                else -> null
+                            },
+                            onStatusClick = if (nasError != null) ({ reloadNas() }) else null
                         )
-                        MainTab.NAS -> NasBrowserScreen(
-                            imageLoader = imageLoader,
-                            syncVersion = syncVersion,
-                            onOpenSettings = { open(Page.Sync) },
-                            onTakePhoto = { launchCameraCapture() },
-                            onSavedLocal = { reloadAll() }
+                        MainTab.NAS -> SyncSettingsScreen(
+                            onBack = null,
+                            embedded = true,
+                            onSaved = {
+                                syncVersion++
+                                isNasConfigured = SyncPrefs.load(context).isConfigured
+                                if (isNasConfigured) {
+                                    reloadNas()
+                                }
+                            }
                         )
                         MainTab.DISCOVER -> DiscoverScreen(
                             media = visibleMedia,
@@ -881,7 +974,11 @@ private fun FolioApp(activity: FragmentActivity) {
     }
 
     val collection: @Composable (Page.Collection) -> Unit = { page ->
-        val sourceMedia = if (page.hidden) hiddenMedia else visibleMedia
+        val sourceMedia = when {
+            page.isNas -> nasMedia
+            page.hidden -> hiddenMedia
+            else -> visibleMedia
+        }
         val sortKey = page.albumId ?: "collection:${page.title}"
         val sortSpec = remember(sortKey, albumSortVersion) { AlbumPrefs.sortSpec(uiPrefs, sortKey) }
         val showDate = remember(sortKey, albumSortVersion) { AlbumPrefs.showDate(uiPrefs, sortKey) }
@@ -893,8 +990,21 @@ private fun FolioApp(activity: FragmentActivity) {
             else -> sourceMedia.filter { it.bucketId == page.albumId }
         }
         val collectionItems = remember(rawItems, sortSpec) { sortSpec.sort(rawItems) }
-        val isRealAlbum = page.albumId != null && !page.albumId.startsWith("folio:")
+        val isRealAlbum = page.albumId != null && !page.albumId.startsWith("folio:") && !page.isNas
         val picking = newAlbumName != null
+        fun openItemAt(idx: Int) {
+            if (page.isNas) {
+                val mapped = collectionItems.mapNotNull { nasEntriesById[it.id] }
+                val targetItem = collectionItems.getOrNull(idx)
+                val targetEntry = targetItem?.let { nasEntriesById[it.id] }
+                val entryIdx = if (targetEntry != null) mapped.indexOf(targetEntry).coerceAtLeast(0) else 0
+                if (mapped.isNotEmpty()) {
+                    nasViewer = mapped to entryIdx
+                }
+            } else {
+                openViewer(collectionItems, idx)
+            }
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             if (picking) {
                 HeaderBar(
@@ -912,7 +1022,7 @@ private fun FolioApp(activity: FragmentActivity) {
                     add("Sort" to { sortSheetAlbumId = sortKey })
                     if (page.albumId != null) {
                         add("Change album cover" to {
-                            open(Page.SelectCover(page.title, page.albumId, hidden = page.hidden))
+                            open(Page.SelectCover(page.title, page.albumId, hidden = page.hidden, isNas = page.isNas))
                         })
                     }
                     if (isRealAlbum && !page.hidden) {
@@ -934,8 +1044,10 @@ private fun FolioApp(activity: FragmentActivity) {
                             albumSortVersion++
                         }
                     )
-                    add("Slideshow" to { openViewer(collectionItems, 0, true) })
-                    add("Refresh" to { reloadAll() })
+                    if (!page.isNas) {
+                        add("Slideshow" to { openViewer(collectionItems, 0, true) })
+                    }
+                    add("Refresh" to { if (page.isNas) reloadNas() else reloadAll() })
                 }
                 BackHeader(page.title, { back() }) {
                     OverflowMenu(menuItems)
@@ -971,12 +1083,12 @@ private fun FolioApp(activity: FragmentActivity) {
                                     selected = item.id in selectedIds,
                                     onClick = {
                                         if (selecting) toggleSelected(item.id)
-                                        else openViewer(collectionItems, idx)
+                                        else openItemAt(idx)
                                     },
-                                    onLongClick = { startSelecting(item.id) },
+                                    onLongClick = { if (!page.isNas) startSelecting(item.id) },
                                     modifier = Modifier.animateItem(),
                                     selecting = selecting,
-                                    onExpand = { openPreview(collectionItems, idx) }
+                                    onExpand = if (page.isNas) null else ({ openPreview(collectionItems, idx) })
                                 )
                             }
                         }
@@ -991,14 +1103,14 @@ private fun FolioApp(activity: FragmentActivity) {
                     imageLoader = imageLoader,
                     onTap = { idx ->
                         if (selecting) toggleSelected(collectionItems[idx].id)
-                        else openViewer(collectionItems, idx)
+                        else openItemAt(idx)
                     },
-                    onLongPress = { startSelecting(it.id) },
+                    onLongPress = { if (!page.isNas) startSelecting(it.id) },
                     modifier = Modifier.weight(1f).then(
                         if (selecting && !picking) Modifier else Modifier.navigationBarsPadding()
                     ),
                     selecting = selecting,
-                    onExpand = { openPreview(collectionItems, it) }
+                    onExpand = if (page.isNas) null else ({ openPreview(collectionItems, it) })
                 )
             }
             if (selecting && !picking) selectionBar()
@@ -1023,7 +1135,11 @@ private fun FolioApp(activity: FragmentActivity) {
                 Page.Home -> home()
                 is Page.Collection -> collection(page)
                 is Page.SelectCover -> {
-                    val sourceMedia = if (page.hidden) hiddenMedia else visibleMedia
+                    val sourceMedia = when {
+                        page.isNas -> nasMedia
+                        page.hidden -> hiddenMedia
+                        else -> visibleMedia
+                    }
                     val albumItems = when (page.albumId) {
                         ALL_PHOTOS_ALBUM_ID -> sourceMedia
                         VIDEOS_ALBUM_ID -> sourceMedia.filter { it.isVideo }
@@ -1055,16 +1171,20 @@ private fun FolioApp(activity: FragmentActivity) {
                     )
                 }
                 Page.OtherAlbums -> OtherAlbumsScreen(
-                    albums = orderedSections[AlbumSection.OTHERS].orEmpty(),
+                    albums = orderedNasSections[AlbumSection.OTHERS].orEmpty(),
                     state = otherAlbumsGridState,
                     imageLoader = imageLoader,
                     onBack = { back() },
-                    onOpenAlbum = { openAlbum(it) },
-                    onChangeCover = { album -> open(Page.SelectCover(album.name, album.bucketId)) },
+                    onOpenAlbum = { album ->
+                        open(Page.Collection(album.name, albumId = album.bucketId, isNas = true))
+                    },
+                    onChangeCover = { album ->
+                        open(Page.SelectCover(album.name, album.bucketId, isNas = true))
+                    },
                     onHideAlbum = { requestHideAlbum(it) }
                 )
                 Page.SortAlbums -> SortAlbumsScreen(
-                    sections = orderedSections,
+                    sections = orderedNasSections,
                     state = sortListState,
                     imageLoader = imageLoader,
                     orders = AlbumSection.entries.associateWith { AlbumPrefs.order(uiPrefs, it) },
@@ -1156,7 +1276,12 @@ private fun FolioApp(activity: FragmentActivity) {
                 )
                 Page.Sync -> SyncSettingsScreen(
                     onBack = { back() },
-                    onSaved = { syncVersion++ }
+                    embedded = false,
+                    onSaved = {
+                        syncVersion++
+                        isNasConfigured = SyncPrefs.load(context).isConfigured
+                        if (isNasConfigured) reloadNas()
+                    }
                 )
                 Page.About -> AboutScreen(onBack = { back() })
                 Page.Search -> SearchScreen(
@@ -1264,6 +1389,35 @@ private fun FolioApp(activity: FragmentActivity) {
     compareItems?.let { compared ->
         BackHandler { compareItems = null }
         CompareScreen(compared, imageLoader) { compareItems = null }
+    }
+
+    nasViewer?.let { (entries, startIndex) ->
+        val activeSid = nasSid
+        val cfg = remember(syncVersion) { SyncPrefs.load(context) }
+        if (activeSid != null && cfg.isConfigured) {
+            val nasClient = remember(cfg) { SynologyFileStationClient(cfg) }
+            NasViewerOverlay(
+                entries = entries,
+                initialIndex = startIndex,
+                sid = activeSid,
+                client = nasClient,
+                imageLoader = imageLoader,
+                onClose = { nasViewer = null },
+                onSaveLocal = { entry ->
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            nasClient.downloadToMediaStore(context, activeSid, entry)
+                        }
+                        res.onSuccess {
+                            Toast.makeText(context, "Saved ${entry.name} to phone", Toast.LENGTH_SHORT).show()
+                            reloadAll()
+                        }.onFailure { err ->
+                            Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            )
+        }
     }
 
     videoSeed?.let { seed ->
@@ -1663,7 +1817,11 @@ private fun CreateStudioTab(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SyncSettingsScreen(onBack: () -> Unit, onSaved: () -> Unit) {
+private fun SyncSettingsScreen(
+    onBack: (() -> Unit)?,
+    embedded: Boolean = false,
+    onSaved: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val initialConfig = remember { SyncPrefs.load(context) }
@@ -1672,24 +1830,27 @@ private fun SyncSettingsScreen(onBack: () -> Unit, onSaved: () -> Unit) {
     var statusText by remember { mutableStateOf(SyncPrefs.getLastStatus(context)) }
     var testing by remember { mutableStateOf(false) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(if (wasConfigured) "Synology NAS Settings" else "Connect Synology NAS") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back") }
-                }
-            )
-        }
-    ) { padding ->
+    val content: @Composable (Modifier) -> Unit = { mod ->
         Column(
-            modifier = Modifier
+            modifier = mod
                 .fillMaxSize()
-                .padding(padding)
-                .padding(16.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (!wasConfigured) {
+                Text(
+                    "Folio requires a Synology NAS connection. Enter your NAS details to link and instantly upload your photos. You can choose whether to upload on Wi-Fi only below.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Text(
+                    "Your NAS photos appear in the Albums tab. Photos taken on your phone are automatically uploaded according to your network settings below.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             OutlinedTextField(
                 value = config.serverUrl,
                 onValueChange = { config = config.copy(serverUrl = it) },
@@ -1711,15 +1872,6 @@ private fun SyncSettingsScreen(onBack: () -> Unit, onSaved: () -> Unit) {
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                if (wasConfigured) {
-                    "Browse your Synology NAS directly in the NAS tab like DS file. Photos taken on mobile data are queued and uploaded automatically once you reconnect to Wi-Fi."
-                } else {
-                    "On first connect, Folio uploads all existing photos to your NAS and enables immediate automatic sync on Wi-Fi. Any photos taken on mobile data will sync automatically once you get back on Wi-Fi."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             OutlinedTextField(
                 value = config.remoteFolder,
@@ -1788,9 +1940,12 @@ private fun SyncSettingsScreen(onBack: () -> Unit, onSaved: () -> Unit) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
-                    val toSave = if (!wasConfigured && config.isConfigured) {
+                    if (!config.isConfigured) {
+                        Toast.makeText(context, "Enter NAS URL, username, and password", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val toSave = if (!wasConfigured) {
                         config.copy(
-                            wifiOnly = true,
                             autoSyncEnabled = true,
                             instantCameraSync = true,
                             syncNewOnly = false,
@@ -1802,17 +1957,23 @@ private fun SyncSettingsScreen(onBack: () -> Unit, onSaved: () -> Unit) {
                     }
                     SyncPrefs.save(context, toSave)
                     SyncScheduler.schedule(context, toSave)
-                    if (toSave.isConfigured && (!wasConfigured || !toSave.initialUploadDone)) {
-                        SyncScheduler.syncNow(context, respectWifiOnly = true)
+                    if (!wasConfigured || !toSave.initialUploadDone) {
+                        SyncScheduler.syncNow(context, respectWifiOnly = toSave.wifiOnly)
                     }
+                    statusText = SyncPrefs.getLastStatus(context)
                     onSaved()
-                    if (!wasConfigured && toSave.isConfigured) {
-                        Toast.makeText(context, "Connected • Initial sync queued for Wi-Fi", Toast.LENGTH_SHORT).show()
-                        onBack()
+                    if (!wasConfigured) {
+                        val msg = if (toSave.wifiOnly) {
+                            "Connected • Upload queued (Wi-Fi only)"
+                        } else {
+                            "Connected • Uploading photos to NAS…"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        onBack?.invoke()
                     } else {
-                        Toast.makeText(context, "Sync settings saved", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "NAS settings saved", Toast.LENGTH_SHORT).show()
                     }
-                }) { Text(if (wasConfigured) "Save" else "Connect & Sync") }
+                }) { Text(if (wasConfigured) "Save" else "Connect & Upload") }
 
                 OutlinedButton(
                     enabled = !testing,
@@ -1827,15 +1988,54 @@ private fun SyncSettingsScreen(onBack: () -> Unit, onSaved: () -> Unit) {
                         }
                     }
                 ) { Text(if (testing) "Testing..." else "Test Login") }
+            }
+            if (wasConfigured) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        if (!config.isConfigured) {
+                            Toast.makeText(context, "Enter NAS URL, username, and password", Toast.LENGTH_SHORT).show()
+                            return@OutlinedButton
+                        }
+                        SyncPrefs.save(context, config)
+                        SyncScheduler.syncNow(context, respectWifiOnly = config.wifiOnly)
+                        statusText = SyncPrefs.getLastStatus(context)
+                        onSaved()
+                    }) { Text("Sync Now") }
 
-                OutlinedButton(onClick = {
-                    SyncPrefs.save(context, config)
-                    SyncScheduler.syncNow(context, respectWifiOnly = config.wifiOnly)
-                    statusText = SyncPrefs.getLastStatus(context)
-                    onSaved()
-                }) { Text("Sync Now") }
+                    OutlinedButton(onClick = {
+                        SyncPrefs.clearCredentials(context)
+                        statusText = SyncPrefs.getLastStatus(context)
+                        Toast.makeText(context, "Disconnected from NAS", Toast.LENGTH_SHORT).show()
+                        onSaved()
+                    }) { Text("Disconnect NAS") }
+                }
             }
             Text("Status: $statusText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    if (embedded) {
+        Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            HeaderBar(title = "", titleSize = 26.sp) {}
+            LargeTitle("NAS", Modifier.padding(start = 24.dp, top = 8.dp, bottom = 4.dp))
+            content(Modifier.weight(1f))
+        }
+    } else {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(if (wasConfigured) "Synology NAS Settings" else "Link Synology NAS") },
+                    navigationIcon = {
+                        if (onBack != null) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
+                            }
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            content(Modifier.padding(padding))
         }
     }
 }
